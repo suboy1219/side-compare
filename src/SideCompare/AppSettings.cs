@@ -6,12 +6,21 @@ namespace SideCompare;
 
 public sealed class AppSettings
 {
+    private const int CurrentExclusionRulesVersion = 1;
+
     public string? LeftFolder { get; set; }
     public string? RightFolder { get; set; }
+    public List<string>? LeftFolderHistory { get; set; }
+    public List<string>? RightFolderHistory { get; set; }
     public bool OnlyDifferences { get; set; }
+    public bool FullSpeed { get; set; }
     public string? FilterText { get; set; }
     public string? SelectedCompareType { get; set; }
-    public List<CompareTypeProfile>? CustomCompareTypes { get; set; }
+    public List<CompareTypeGroup>? CustomCompareTypes { get; set; }
+    public List<DirectoryExclusionRule>? ExclusionRules { get; set; }
+    public int ExclusionRulesVersion { get; set; }
+    public Dictionary<string, List<string>>? RestoredDirectories { get; set; }
+    public ColorScheme? Colors { get; set; }
     public double Width { get; set; } = 1400;
     public double Height { get; set; } = 900;
     public bool Maximized { get; set; }
@@ -31,6 +40,7 @@ public sealed class AppSettings
                 var settings = JsonSerializer.Deserialize<AppSettings>(json);
                 if (settings != null)
                 {
+                    settings.Migrate();
                     return settings;
                 }
             }
@@ -40,7 +50,24 @@ public sealed class AppSettings
             // Settings are a convenience; never block startup because of them.
         }
 
-        return new AppSettings();
+        return new AppSettings { ExclusionRulesVersion = CurrentExclusionRulesVersion };
+    }
+
+    private void Migrate()
+    {
+        if (ExclusionRulesVersion >= CurrentExclusionRulesVersion)
+        {
+            return;
+        }
+
+        if (ExclusionRules != null)
+        {
+            ExclusionRules = DirectoryExclusions.EnsureRule(
+                ExclusionRules,
+                DirectoryExclusions.DotPrefixRule);
+        }
+
+        ExclusionRulesVersion = CurrentExclusionRulesVersion;
     }
 
     public void Save()

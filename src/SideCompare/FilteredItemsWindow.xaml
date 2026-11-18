@@ -1,0 +1,211 @@
+<Window x:Class="SideCompare.FilteredItemsWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="已过滤的项目"
+        Icon="pack://application:,,,/SideCompare;component/app.ico"
+        Width="900" Height="620" MinWidth="720" MinHeight="460"
+        WindowStartupLocation="CenterOwner"
+        Background="{StaticResource AppBgBrush}"
+        FontFamily="Microsoft YaHei UI" FontSize="13"
+        TextOptions.TextFormattingMode="Display"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+
+    <Window.Resources>
+        <Style x:Key="RowActionButton" TargetType="Button">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Padding" Value="4,0"/>
+            <Setter Property="Margin" Value="0,0,2,0"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}"
+                                CornerRadius="4" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center"
+                                              VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F0F3F8"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E3E9F3"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="FilteredRowStyle" TargetType="ListBoxItem">
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Bd" Background="Transparent"
+                                BorderBrush="#EEF0F3" BorderThickness="0,0,0,1">
+                            <ContentPresenter/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#F7F8FA"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E8F0FE"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,0,0,1" Padding="18,14">
+            <StackPanel>
+                <TextBlock Text="已过滤的项目" FontSize="14.5" FontWeight="SemiBold"/>
+                <TextBlock x:Name="SummaryText" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                           Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <TextBlock FontSize="12" Foreground="{StaticResource FaintBrush}" Margin="0,4,0,0"
+                           TextWrapping="Wrap"
+                           Text="这里只列出被排除的文件和目录；类型不匹配的文件只统计数量，不逐条展示。调整「比对类型」或将缓存目录本身作为根目录，可让部分内容重新参与对比。"/>
+            </StackPanel>
+        </Border>
+
+        <Grid Grid.Row="1" Margin="18,12">
+            <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+                    CornerRadius="8">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="32"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
+
+                    <Border Background="#FBFBFD" BorderBrush="{StaticResource LineBrush}"
+                            BorderThickness="0,0,0,1" CornerRadius="8,8,0,0">
+                        <Grid Margin="0">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="64"/>
+                                <ColumnDefinition Width="130"/>
+                                <ColumnDefinition Width="170"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="相对路径" FontSize="11.5"
+                                       Foreground="{StaticResource FaintBrush}"
+                                       VerticalAlignment="Center" Margin="14,0,8,0"/>
+                            <TextBlock Grid.Column="1" Text="位置" FontSize="11.5"
+                                       Foreground="{StaticResource FaintBrush}"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="2" Text="过滤原因" FontSize="11.5"
+                                       Foreground="{StaticResource FaintBrush}"
+                                       VerticalAlignment="Center"/>
+                            <TextBlock Grid.Column="3" Text="操作" FontSize="11.5"
+                                       Foreground="{StaticResource FaintBrush}"
+                                       VerticalAlignment="Center" Margin="0,0,14,0"/>
+                        </Grid>
+                    </Border>
+
+                    <ListBox x:Name="ItemsList" Grid.Row="1"
+                             BorderThickness="0" Background="White"
+                             ItemContainerStyle="{StaticResource FilteredRowStyle}"
+                             SelectionChanged="ItemsList_SelectionChanged"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             ScrollViewer.VerticalScrollBarVisibility="Auto"
+                             VirtualizingPanel.IsVirtualizing="True"
+                             VirtualizingPanel.VirtualizationMode="Recycling">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate>
+                                <Grid Height="30">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="64"/>
+                                        <ColumnDefinition Width="130"/>
+                                        <ColumnDefinition Width="170"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="{Binding RelativePath}"
+                                               FontFamily="{StaticResource MonoFont}" FontSize="12"
+                                               VerticalAlignment="Center" Margin="14,0,8,0"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding RelativePath}"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding LocationText}"
+                                               FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                               VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding ReasonText}"
+                                               FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                               VerticalAlignment="Center"
+                                               TextTrimming="CharacterEllipsis"
+                                               ToolTip="{Binding ReasonText}"/>
+                                    <StackPanel Grid.Column="3" Orientation="Horizontal"
+                                                VerticalAlignment="Center" Margin="0,0,10,0">
+                                        <Button Content="恢复" Tag="{Binding}"
+                                                Style="{StaticResource RowActionButton}"
+                                                Foreground="{StaticResource AccentBrush}"
+                                                Click="RestoreRow_Click"
+                                                ToolTip="该项目不再被过滤，重新参与对比"/>
+                                        <Button Content="编辑规则" Tag="{Binding}"
+                                                Style="{StaticResource RowActionButton}"
+                                                Click="EditRuleRow_Click"
+                                                ToolTip="打开规则编辑窗口并定位到对应规则"/>
+                                        <Button Content="删除规则" Tag="{Binding}"
+                                                Style="{StaticResource RowActionButton}"
+                                                Foreground="{StaticResource DangerBrush}"
+                                                Click="DeleteRuleRow_Click"
+                                                ToolTip="删除对应规则，所有匹配项都会重新参与对比"/>
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+
+                    <TextBlock x:Name="EmptyText" Grid.Row="1" Text="没有被排除的文件或目录"
+                               FontSize="12.5" Foreground="{StaticResource FaintBrush}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                               Visibility="Collapsed"/>
+                </Grid>
+            </Border>
+        </Grid>
+
+        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource LineBrush}"
+                BorderThickness="0,1,0,0" Padding="18,10">
+            <Grid>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="ClearRestoredButton" Content="清除恢复"
+                            Style="{StaticResource ToolButton}"
+                            Margin="0,0,10,0" IsEnabled="False"
+                            Click="ClearRestored_Click"
+                            ToolTip="清除当前左右目录对的全部恢复项并重新对比"/>
+                    <TextBlock Text="文件/目录排除规则按名称匹配，支持 * 和 ? 通配符，不区分大小写。"
+                               FontSize="11.5" Foreground="{StaticResource FaintBrush}"
+                               VerticalAlignment="Center"/>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="RestoreButton" Content="恢复所选"
+                            Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,8,0" IsEnabled="False"
+                            Click="Restore_Click"
+                            ToolTip="不再过滤选中项目，并重新对比"/>
+                    <Button Content="编辑规则…" Style="{StaticResource SecondaryButton}"
+                            Margin="0,0,8,0" Click="EditRules_Click"
+                            ToolTip="编辑或删除文件/目录过滤规则"/>
+                    <Button x:Name="CopyButton" Content="复制列表"
+                            Style="{StaticResource SecondaryButton}"
+                            Click="Copy_Click"/>
+                    <Button Content="关闭" Style="{StaticResource PrimaryButton}"
+                            Margin="8,0,0,0" IsCancel="True" IsDefault="True"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</Window>

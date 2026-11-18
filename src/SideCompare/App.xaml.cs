@@ -9,6 +9,9 @@ public partial class App : Application
     {
         base.OnStartup(e);
 
+        var settings = AppSettings.Load();
+        ColorTheme.Apply(ColorTheme.Normalize(settings.Colors));
+
         Window window;
         string? first = e.Args.Length > 0 ? e.Args[0] : null;
         string? second = e.Args.Length > 1 ? e.Args[1] : null;

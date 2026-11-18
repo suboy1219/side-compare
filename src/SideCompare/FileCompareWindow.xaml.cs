@@ -1,11 +1,16 @@
 using System.ComponentModel;
+using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Media3D;
+using System.Windows.Shapes;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using SideCompare.Diff;
+using SideCompare.Interop;
 using SideCompare.ViewModels;
 
 namespace SideCompare;
@@ -16,10 +21,18 @@ public partial class FileCompareWindow : Window
     private static readonly Brush WarningBrush = CreateBrush(0xB4, 0x7A, 0x00);
     private static readonly Brush ErrorBrush = CreateBrush(0xD1, 0x3B, 0x44);
     private static readonly Brush NeutralBrush = CreateBrush(0x6B, 0x72, 0x80);
+    private static readonly Brush ChangedMarkerBrush = CreateBrush(0xD9, 0xA4, 0x00);
+    private static readonly Brush RemovedMarkerBrush = CreateBrush(0xD9, 0x3F, 0x4A);
+    private static readonly Brush AddedMarkerBrush = CreateBrush(0x2E, 0x9E, 0x5B);
+    private const double DiffRowHeight = 20;
 
     private readonly MainViewModel _vm = new();
     private DiffResult? _diff;
+    private HexDiffResult? _hexDiff;
+    private FileContent? _leftFile;
+    private FileContent? _rightFile;
     private int _currentHunk = -1;
+    private int _pendingHunk = -1;
     private CancellationTokenSource? _cts;
     private bool _syncingScroll;
     private bool _syncingSelection;
@@ -60,6 +73,25 @@ public partial class FileCompareWindow : Window
         }
     }
 
+    private int HunkCount => _hexDiff?.HunkCount ?? _diff?.HunkCount ?? 0;
+
+    private int RowCount => _hexDiff?.Rows.Count ?? _diff?.Rows.Count ?? 0;
+
+    private int HunkStartAt(int index)
+    {
+        return _hexDiff != null ? _hexDiff.HunkStarts[index] : _diff!.HunkStarts[index];
+    }
+
+    private int HunkIndexAt(int row)
+    {
+        return _hexDiff != null ? _hexDiff.Rows[row].HunkIndex : _diff!.Rows[row].HunkIndex;
+    }
+
+    private RowKind RowKindAt(int row)
+    {
+        return _hexDiff != null ? _hexDiff.Rows[row].Kind : _diff!.Rows[row].Kind;
+    }
+
     private async Task CompareAsync()
     {
         string left = _vm.LeftPath.Trim();
@@ -76,7 +108,9 @@ public partial class FileCompareWindow : Window
         _cts = cts;
 
         _vm.IsBusy = true;
+        _vm.HasDiff = false;
         _vm.HunkText = string.Empty;
+        HunkActions.Visibility = Visibility.Collapsed;
 
         try
         {
@@ -112,27 +146,49 @@ public partial class FileCompareWindow : Window
 
     private void ApplyOutcome(CompareOutcome outcome)
     {
+        HunkActions.Visibility = Visibility.Collapsed;
         _diff = outcome.Diff;
+        _hexDiff = outcome.BinaryDiff;
+        _leftFile = outcome.Left;
+        _rightFile = outcome.Right;
         _currentHunk = -1;
-        _vm.Rows = outcome.Diff?.Rows ?? Array.Empty<DiffRow>();
+        _vm.IsHexMode = _hexDiff != null;
+        IReadOnlyList<object> rows = Array.Empty<object>();
+        if (_hexDiff != null)
+        {
+            rows = _hexDiff.Rows;
+        }
+        else if (_diff != null)
+        {
+            rows = _diff.Rows;
+        }
+
+        _vm.Rows = rows;
+        _vm.HasDiff = outcome.Error == null && HunkCount > 0;
 
         _vm.LeftTitle = outcome.Left.Path.Length > 0 ? outcome.Left.FileName : "未选择文件";
         _vm.RightTitle = outcome.Right.Path.Length > 0 ? outcome.Right.FileName : "未选择文件";
-        _vm.LeftMeta = BuildMeta(outcome.Left);
-        _vm.RightMeta = BuildMeta(outcome.Right);
+        _vm.LeftMeta = BuildMeta(outcome.Left, _hexDiff, isLeft: true);
+        _vm.RightMeta = BuildMeta(outcome.Right, _hexDiff, isLeft: false);
 
         _vm.ShowLeftNotice = outcome.Left.Error != null;
         _vm.LeftNotice = outcome.Left.Error ?? string.Empty;
         _vm.ShowRightNotice = outcome.Right.Error != null;
         _vm.RightNotice = outcome.Right.Error ?? string.Empty;
 
-        double width = Math.Max(EstimateWidth(outcome.Left), EstimateWidth(outcome.Right));
+        double width = _hexDiff != null
+            ? 760
+            : Math.Max(EstimateWidth(outcome.Left), EstimateWidth(outcome.Right));
         _vm.ContentWidth = width;
 
         if (outcome.Error != null)
         {
             SetStatus("无法比较：" + outcome.Error, ErrorBrush);
             _vm.HunkText = string.Empty;
+        }
+        else if (_hexDiff != null)
+        {
+            ApplyHexStatus(_hexDiff);
         }
         else if (outcome.Diff == null)
         {
@@ -157,9 +213,53 @@ public partial class FileCompareWindow : Window
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ResetScroll));
     }
 
+    private void ApplyHexStatus(HexDiffResult hex)
+    {
+        if (hex.DifferentByteCount == 0)
+        {
+            string unchangedPreview = hex.Truncated
+                ? $" · Hex 预览 {FormatOffset(hex.PreviewStart)}–{FormatOffset(Math.Max(hex.LeftPreviewEnd, hex.RightPreviewEnd))}"
+                : string.Empty;
+            SetStatus($"两个文件内容完全一致{unchangedPreview}", SuccessBrush);
+            _vm.HunkText = string.Empty;
+            return;
+        }
+
+        if (hex.HunkCount == 0)
+        {
+            SetStatus("文件内容不同，但差异不在预览范围内", WarningBrush);
+            _vm.HunkText = string.Empty;
+            return;
+        }
+
+        string simplified = hex.Simplified ? " · 差异极大，部分区域已简化显示" : string.Empty;
+        string preview = hex.Truncated
+            ? $" · Hex 预览 {FormatOffset(hex.PreviewStart)}–{FormatOffset(Math.Max(hex.LeftPreviewEnd, hex.RightPreviewEnd))}"
+            : string.Empty;
+        SetStatus(
+            $"{hex.HunkCount} 处差异 · {hex.DifferentByteCount:N0} 个字节不同{simplified}{preview}",
+            WarningBrush);
+        _vm.HunkText = $"0 / {hex.HunkCount}";
+    }
+
+    private static string FormatOffset(long value) => value.ToString("X8");
+
     private void ResetScroll()
     {
         _resetPending = false;
+
+        if (HunkCount > 0)
+        {
+            int target = _pendingHunk >= 0
+                ? Math.Min(_pendingHunk, HunkCount - 1)
+                : 0;
+            _pendingHunk = -1;
+            GoToHunk(target, focusList: false);
+            return;
+        }
+
+        _pendingHunk = -1;
+        HunkActions.Visibility = Visibility.Collapsed;
         _syncingScroll = true;
         try
         {
@@ -174,13 +274,205 @@ public partial class FileCompareWindow : Window
         {
             _syncingScroll = false;
         }
+
+        BuildDiffMarkers();
+        PositionHunkActions();
     }
 
-    private static string BuildMeta(FileContent file)
+    private void DiffOverview_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        BuildDiffMarkers();
+    }
+
+    private void HunkActionLayer_SizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        PositionHunkActions();
+    }
+
+    private void PositionHunkActions()
+    {
+        if (_vm.IsHexMode || _currentHunk < 0 || _currentHunk >= HunkCount || _vm.IsBusy)
+        {
+            HunkActions.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        int row = HunkStartAt(_currentHunk);
+        var scroll = FindScrollViewer(LeftList);
+        if (scroll == null
+            || row < 0
+            || row >= LeftList.Items.Count
+            || LeftList.ItemContainerGenerator.ContainerFromIndex(row) is not ListBoxItem container)
+        {
+            HunkActions.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        try
+        {
+            Point inList = container.TransformToAncestor(scroll).Transform(new Point(0, 0));
+            if (inList.Y + container.ActualHeight <= 0 || inList.Y >= scroll.ViewportHeight)
+            {
+                HunkActions.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            Point containerInWindow = container.TransformToAncestor(this).Transform(new Point(0, 0));
+            Point scrollInWindow = scroll.TransformToAncestor(this).Transform(new Point(0, 0));
+            Point layerInWindow = HunkActionLayer.TransformToAncestor(this).Transform(new Point(0, 0));
+
+            HunkActions.Visibility = Visibility.Visible;
+            HunkActions.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double height = HunkActions.DesiredSize.Height;
+            double viewportTop = scrollInWindow.Y - layerInWindow.Y;
+            double top = containerInWindow.Y - layerInWindow.Y + (container.ActualHeight - height) / 2;
+            double minTop = viewportTop;
+            double maxTop = viewportTop + scroll.ViewportHeight - height;
+            if (maxTop < minTop)
+            {
+                HunkActions.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            Canvas.SetTop(HunkActions, Math.Clamp(top, minTop, maxTop));
+            Canvas.SetLeft(HunkActions, Math.Max(0, (HunkActionLayer.ActualWidth - HunkActions.Width) / 2));
+        }
+        catch (InvalidOperationException)
+        {
+            HunkActions.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void BuildDiffMarkers()
+    {
+        LeftDiffOverview.Children.Clear();
+        RightDiffOverview.Children.Clear();
+        if (HunkCount == 0)
+        {
+            return;
+        }
+
+        var scroll = FindScrollViewer(LeftList);
+        double height = LeftDiffOverview.ActualHeight;
+        if (scroll == null || scroll.ExtentHeight <= 0 || height <= 0)
+        {
+            return;
+        }
+
+        if (scroll.ComputedVerticalScrollBarVisibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        const double inset = 17;
+        double trackHeight = height - inset * 2;
+        if (trackHeight <= 0)
+        {
+            return;
+        }
+
+        double scale = trackHeight / scroll.ExtentHeight;
+        int count = HunkCount;
+        for (int i = 0; i < count; i++)
+        {
+            int start = HunkStartAt(i);
+            int end = start + 1;
+            while (end < RowCount && HunkIndexAt(end) == i)
+            {
+                end++;
+            }
+
+            if (end <= start)
+            {
+                continue;
+            }
+
+            double top = inset + start * DiffRowHeight * scale;
+            double markerHeight = Math.Max(3, (end - start) * DiffRowHeight * scale);
+            markerHeight = Math.Min(markerHeight, height - inset - top);
+            if (markerHeight <= 0)
+            {
+                continue;
+            }
+
+            Brush brush = MarkerBrushFor(DescribeHunk(start, end));
+            AddMarker(LeftDiffOverview, top, markerHeight, brush);
+            AddMarker(RightDiffOverview, top, markerHeight, brush);
+        }
+    }
+
+    private RowKind DescribeHunk(int start, int end)
+    {
+        bool hasLeftOnly = false;
+        bool hasRightOnly = false;
+        for (int i = start; i < end; i++)
+        {
+            switch (RowKindAt(i))
+            {
+                case RowKind.Changed:
+                    return RowKind.Changed;
+                case RowKind.LeftOnly:
+                    hasLeftOnly = true;
+                    break;
+                case RowKind.RightOnly:
+                    hasRightOnly = true;
+                    break;
+            }
+        }
+
+        if (hasLeftOnly && hasRightOnly)
+        {
+            return RowKind.Changed;
+        }
+
+        return hasLeftOnly ? RowKind.LeftOnly : RowKind.RightOnly;
+    }
+
+    private Brush MarkerBrushFor(RowKind kind)
+    {
+        string key = kind switch
+        {
+            RowKind.Changed => "ChangedAccentBrush",
+            RowKind.LeftOnly => "RemovedAccentBrush",
+            _ => "AddedAccentBrush"
+        };
+
+        Brush? brush = TryFindResource(key) as Brush;
+        return brush ?? kind switch
+        {
+            RowKind.Changed => ChangedMarkerBrush,
+            RowKind.LeftOnly => RemovedMarkerBrush,
+            _ => AddedMarkerBrush
+        };
+    }
+
+    private static void AddMarker(Canvas canvas, double top, double height, Brush brush)
+    {
+        var marker = new Rectangle
+        {
+            Width = canvas.Width,
+            Height = height,
+            Fill = brush,
+            RadiusX = 1.5,
+            RadiusY = 1.5
+        };
+        Canvas.SetTop(marker, top);
+        Canvas.SetLeft(marker, 0);
+        canvas.Children.Add(marker);
+    }
+
+    private static string BuildMeta(FileContent file, HexDiffResult? hex, bool isLeft)
     {
         if (file.Error != null)
         {
             return file.SizeBytes > 0 ? file.SizeText : string.Empty;
+        }
+
+        if (hex != null)
+        {
+            string kind = file.IsBinary ? "二进制" : $"{file.EncodingName}（按字节）";
+            string preview = hex.IsTruncatedFor(isLeft, file.SizeBytes) ? " · 预览" : string.Empty;
+            return $"{kind} · {file.SizeText}{preview}";
         }
 
         return $"{file.EncodingName} · {file.NewlineName} · {file.Lines.Length:N0} 行 · {file.SizeText}";
@@ -271,6 +563,136 @@ public partial class FileCompareWindow : Window
         }
     }
 
+    private async void CopyToLeft_Click(object sender, RoutedEventArgs e)
+    {
+        await CopyHunkAsync(toRight: false);
+    }
+
+    private async void CopyToRight_Click(object sender, RoutedEventArgs e)
+    {
+        await CopyHunkAsync(toRight: true);
+    }
+
+    private async Task CopyHunkAsync(bool toRight)
+    {
+        if (_vm.IsBusy)
+        {
+            return;
+        }
+
+        if (_vm.IsHexMode)
+        {
+            SetStatus("十六进制视图为只读，不支持复制差异", NeutralBrush);
+            return;
+        }
+
+        if (_diff == null || _currentHunk < 0 || _currentHunk >= _diff.HunkStarts.Count)
+        {
+            SetStatus("请先定位到一处差异再复制", NeutralBrush);
+            return;
+        }
+
+        FileContent? targetFile = toRight ? _rightFile : _leftFile;
+        if (targetFile == null || targetFile.Error != null)
+        {
+            SetStatus("目标文件内容未加载，无法复制", ErrorBrush);
+            return;
+        }
+
+        int hunk = _currentHunk;
+        HunkPatch patch;
+        try
+        {
+            patch = FilePatch.Build(_diff, hunk, toRight, targetFile.Lines);
+        }
+        catch (Exception ex)
+        {
+            SetStatus("无法复制：" + ex.Message, ErrorBrush);
+            return;
+        }
+
+        string targetLabel = toRight ? "右" : "左";
+        string sourceLabel = toRight ? "左" : "右";
+        string action = BuildCopyAction(sourceLabel, targetLabel, patch, targetFile.Lines.Length);
+        MessageBoxResult answer = MessageBox.Show(
+            this,
+            $"{action}。\n\n目标文件：\n{targetFile.Path}\n\n是否继续？",
+            "复制当前差异",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question,
+            MessageBoxResult.No);
+        if (answer != MessageBoxResult.Yes)
+        {
+            return;
+        }
+
+        var targetInfo = new FileInfo(targetFile.Path);
+        if (!targetInfo.Exists
+            || targetInfo.Length != targetFile.SizeBytes
+            || targetInfo.LastWriteTimeUtc != targetFile.LastWriteTimeUtc)
+        {
+            SetStatus("目标文件已被其他程序修改，请重新比较后再复制", WarningBrush);
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => FileSaver.Save(targetFile, patch.NewTargetLines));
+        }
+        catch (Exception ex)
+        {
+            SetStatus("复制失败：" + ex.Message, ErrorBrush);
+            return;
+        }
+
+        _pendingHunk = hunk;
+        await CompareAsync();
+        if (_diff != null)
+        {
+            SetStatus(
+                _diff.HunkCount > 0
+                    ? $"已同步当前差异到{targetLabel}侧 · 剩余 {_diff.HunkCount} 处差异"
+                    : $"已同步当前差异到{targetLabel}侧 · 两个文件内容一致",
+                SuccessBrush);
+        }
+    }
+
+    private static string BuildCopyAction(
+        string sourceLabel,
+        string targetLabel,
+        HunkPatch patch,
+        int targetLineCount)
+    {
+        if (patch.SourceLines.Count == 0)
+        {
+            return $"删除{targetLabel}侧{RangeText(patch.TargetStart, patch.TargetCount)}";
+        }
+
+        string sourceRange = RangeText(patch.SourceFirstLine - 1, patch.SourceLines.Count);
+        if (patch.TargetCount == 0)
+        {
+            string position = patch.TargetStart >= targetLineCount
+                ? $"{targetLabel}侧文件末尾"
+                : $"{targetLabel}侧{RangeText(patch.TargetStart, 0)}之前";
+            return $"把{sourceLabel}侧{sourceRange}插入到{position}";
+        }
+
+        string targetRange = RangeText(patch.TargetStart, patch.TargetCount);
+        return $"用{sourceLabel}侧{sourceRange}替换{targetLabel}侧{targetRange}";
+    }
+
+    private static string RangeText(int startIndex, int count)
+    {
+        if (count <= 0)
+        {
+            return $"第 {startIndex + 1} 行";
+        }
+
+        int first = startIndex + 1;
+        int last = startIndex + count;
+        return first == last ? $"第 {first} 行" : $"第 {first}–{last} 行";
+    }
+
     private void PrevDiff_Click(object sender, RoutedEventArgs e)
     {
         StepDiff(-1);
@@ -283,20 +705,30 @@ public partial class FileCompareWindow : Window
 
     private void StepDiff(int delta)
     {
-        if (_diff == null || _diff.HunkStarts.Count == 0)
+        if (HunkCount == 0)
         {
             return;
         }
 
-        int count = _diff.HunkStarts.Count;
+        int count = HunkCount;
         int next = _currentHunk < 0
             ? (delta > 0 ? 0 : count - 1)
             : _currentHunk + delta;
         next = Math.Clamp(next, 0, count - 1);
 
-        _currentHunk = next;
-        int row = _diff.HunkStarts[next];
-        _vm.HunkText = $"{next + 1} / {count}";
+        GoToHunk(next, focusList: true);
+    }
+
+    private void GoToHunk(int index, bool focusList)
+    {
+        if (index < 0 || index >= HunkCount)
+        {
+            return;
+        }
+
+        _currentHunk = index;
+        int row = HunkStartAt(index);
+        _vm.HunkText = $"{index + 1} / {HunkCount}";
 
         _syncingSelection = true;
         try
@@ -309,27 +741,71 @@ public partial class FileCompareWindow : Window
             _syncingSelection = false;
         }
 
-        LeftList.ScrollIntoView(LeftList.Items[row]);
-        RightList.ScrollIntoView(RightList.Items[row]);
-        LeftList.Focus();
+        ScrollRowIntoView(row);
 
-        Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(() =>
+        if (focusList)
         {
-            var left = FindScrollViewer(LeftList);
-            var right = FindScrollViewer(RightList);
-            if (left != null && right != null)
+            LeftList.Focus();
+        }
+    }
+
+    private void ScrollRowIntoView(int row)
+    {
+        if (row < LeftList.Items.Count)
+        {
+            LeftList.ScrollIntoView(LeftList.Items[row]);
+        }
+
+        if (row < RightList.Items.Count)
+        {
+            RightList.ScrollIntoView(RightList.Items[row]);
+        }
+
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => CenterRow(row)));
+    }
+
+    private void CenterRow(int row)
+    {
+        var left = FindScrollViewer(LeftList);
+        var right = FindScrollViewer(RightList);
+        if (left == null || right == null)
+        {
+            return;
+        }
+
+        double offset = left.VerticalOffset;
+        if (LeftList.ItemContainerGenerator.ContainerFromIndex(row) is not ListBoxItem)
+        {
+            LeftList.UpdateLayout();
+        }
+
+        if (LeftList.ItemContainerGenerator.ContainerFromIndex(row) is ListBoxItem container)
+        {
+            try
             {
-                _syncingScroll = true;
-                try
-                {
-                    right.ScrollToVerticalOffset(left.VerticalOffset);
-                }
-                finally
-                {
-                    _syncingScroll = false;
-                }
+                Point position = container.TransformToAncestor(left).Transform(new Point(0, 0));
+                double target = left.VerticalOffset + position.Y - left.ViewportHeight * 0.34;
+                offset = Math.Clamp(target, 0, left.ScrollableHeight);
             }
-        }));
+            catch (InvalidOperationException)
+            {
+                // Keep the offset produced by ScrollIntoView.
+            }
+        }
+
+        _syncingScroll = true;
+        try
+        {
+            left.ScrollToVerticalOffset(offset);
+            right.ScrollToVerticalOffset(offset);
+        }
+        finally
+        {
+            _syncingScroll = false;
+        }
+
+        BuildDiffMarkers();
+        PositionHunkActions();
     }
 
     private void LeftList_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -380,32 +856,38 @@ public partial class FileCompareWindow : Window
 
     private void UpdateCurrentHunk(int row)
     {
-        if (_diff == null || row < 0 || row >= _diff.Rows.Count)
+        if (row < 0 || row >= RowCount)
         {
             return;
         }
 
-        int hunk = _diff.Rows[row].HunkIndex;
+        int hunk = HunkIndexAt(row);
         if (hunk >= 0)
         {
             _currentHunk = hunk;
-            _vm.HunkText = $"{hunk + 1} / {_diff.HunkCount}";
+            _vm.HunkText = $"{hunk + 1} / {HunkCount}";
+            PositionHunkActions();
         }
     }
 
     private void List_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (sender is not ListBox source)
+        {
+            return;
+        }
+
+        if (ReferenceEquals(source, LeftList))
+        {
+            PositionHunkActions();
+        }
+
         if (_syncingScroll || _resetPending)
         {
             return;
         }
 
         if (e.VerticalChange == 0 && e.ExtentHeightChange == 0)
-        {
-            return;
-        }
-
-        if (sender is not ListBox source)
         {
             return;
         }
@@ -481,6 +963,20 @@ public partial class FileCompareWindow : Window
             return;
         }
 
+        if (modifiers == ModifierKeys.Alt && e.Key == Key.Left)
+        {
+            e.Handled = true;
+            _ = CopyHunkAsync(toRight: false);
+            return;
+        }
+
+        if (modifiers == ModifierKeys.Alt && e.Key == Key.Right)
+        {
+            e.Handled = true;
+            _ = CopyHunkAsync(toRight: true);
+            return;
+        }
+
         if (modifiers == ModifierKeys.Alt && e.Key == Key.Down)
         {
             e.Handled = true;
@@ -514,6 +1010,79 @@ public partial class FileCompareWindow : Window
             e.Handled = true;
             Swap_Click(sender, e);
         }
+    }
+
+    private void LeftPane_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (KeepNativeContextMenu(e.OriginalSource))
+        {
+            return;
+        }
+
+        ShowShellContextMenu(_vm.LeftPath, e);
+    }
+
+    private void RightPane_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (KeepNativeContextMenu(e.OriginalSource))
+        {
+            return;
+        }
+
+        ShowShellContextMenu(_vm.RightPath, e);
+    }
+
+    private void ShowShellContextMenu(string? path, MouseButtonEventArgs e)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        string fullPath = path.Trim();
+        if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
+        {
+            return;
+        }
+
+        try
+        {
+            Point screen = PointToScreen(e.GetPosition(this));
+            ShellContextMenu.Show(
+                new System.Windows.Interop.WindowInteropHelper(this).Handle,
+                fullPath,
+                (int)Math.Round(screen.X),
+                (int)Math.Round(screen.Y));
+            e.Handled = true;
+        }
+        catch (Exception ex)
+        {
+            SetStatus("无法打开系统右键菜单：" + ex.Message, ErrorBrush);
+            e.Handled = true;
+        }
+    }
+
+    private static bool KeepNativeContextMenu(object? source)
+    {
+        var current = source as DependencyObject;
+        while (current != null)
+        {
+            if (current is TextBoxBase or ButtonBase or ScrollBar or Slider)
+            {
+                return true;
+            }
+
+            if (current is ListBox)
+            {
+                return false;
+            }
+
+            current = current is Visual or Visual3D
+                ? VisualTreeHelper.GetParent(current)
+                : LogicalTreeHelper.GetParent(current);
+        }
+
+        return false;
     }
 
     private void Window_DragOver(object sender, DragEventArgs e)

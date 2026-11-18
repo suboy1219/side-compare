@@ -5,6 +5,7 @@ public sealed class CompareOutcome
     public required FileContent Left { get; init; }
     public required FileContent Right { get; init; }
     public DiffResult? Diff { get; init; }
+    public HexDiffResult? BinaryDiff { get; init; }
     public string? Error { get; init; }
     public string? Note { get; init; }
 }
@@ -20,6 +21,32 @@ public static class CompareEngine
         {
             string error = string.Join(" / ", new[] { left.Error, right.Error }.Where(e => !string.IsNullOrEmpty(e)));
             return new CompareOutcome { Left = left, Right = right, Error = error };
+        }
+
+        if (left.IsBinary || right.IsBinary)
+        {
+            byte[]? leftBytes = left.RawBytes;
+            byte[]? rightBytes = right.RawBytes;
+            string? leftError = null;
+            string? rightError = null;
+
+            leftBytes ??= FileLoader.ReadRawBytes(leftPath, out leftError);
+            rightBytes ??= FileLoader.ReadRawBytes(rightPath, out rightError);
+            if (leftBytes == null || rightBytes == null)
+            {
+                string error = string.Join(
+                    " / ",
+                    new[] { leftError, rightError }.Where(e => !string.IsNullOrEmpty(e)));
+                return new CompareOutcome { Left = left, Right = right, Error = error };
+            }
+
+            var binaryDiff = BinaryDiffer.Build(leftBytes, rightBytes, cancellationToken);
+            return new CompareOutcome
+            {
+                Left = left,
+                Right = right,
+                BinaryDiff = binaryDiff
+            };
         }
 
         cancellationToken.ThrowIfCancellationRequested();

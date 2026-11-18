@@ -10,9 +10,15 @@ public sealed class FileContent
     public string[] Lines { get; init; } = Array.Empty<string>();
     public string EncodingName { get; init; } = "未知";
     public string NewlineName { get; init; } = "无换行";
+    public Encoding Encoding { get; init; } = new UTF8Encoding(false);
+    public byte[] Preamble { get; init; } = Array.Empty<byte>();
+    public string NewlineSequence { get; init; } = "\r\n";
+    public bool EndsWithNewline { get; init; }
     public long SizeBytes { get; init; }
+    public DateTime LastWriteTimeUtc { get; init; }
     public int MaxLineLength { get; init; }
     public bool IsBinary { get; init; }
+    public byte[]? RawBytes { get; init; }
     public string? Error { get; init; }
 
     public string FileName => System.IO.Path.GetFileName(Path);
@@ -95,8 +101,9 @@ public static class FileLoader
                     Path = path,
                     SizeBytes = info.Length,
                     IsBinary = true,
+                    RawBytes = bytes,
                     EncodingName = "二进制",
-                    Error = "二进制文件，暂不支持对比"
+                    LastWriteTimeUtc = info.LastWriteTimeUtc
                 };
             }
 
@@ -108,12 +115,23 @@ public static class FileLoader
 
             var lines = SplitLines(text, out int crlf, out int lf, out int cr, out int maxLineLength);
             string newline = DescribeNewline(crlf, lf, cr);
+            string newlineSequence = crlf >= lf && crlf >= cr && crlf > 0
+                ? "\r\n"
+                : lf >= cr && lf > 0
+                    ? "\n"
+                    : cr > 0 ? "\r" : Environment.NewLine;
+            bool endsWithNewline = text.Length > 0 && (text[^1] == '\n' || text[^1] == '\r');
 
             return new FileContent
             {
                 Path = path,
                 Text = text,
                 Lines = lines,
+                Encoding = encoding,
+                Preamble = bytes.AsSpan(0, bomLength).ToArray(),
+                NewlineSequence = newlineSequence,
+                EndsWithNewline = endsWithNewline,
+                LastWriteTimeUtc = info.LastWriteTimeUtc,
                 EncodingName = encoding.WebName.ToUpperInvariant() switch
                 {
                     "UTF-8" => "UTF-8",
@@ -135,18 +153,81 @@ public static class FileLoader
         }
     }
 
+    public static byte[]? ReadRawBytes(string path, out string? error)
+    {
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists)
+            {
+                error = "文件不存在";
+                return null;
+            }
+
+            if (info.Length > MaxBytes)
+            {
+                error = $"文件过大（{info.Length / 1024 / 1024} MB），上限 256 MB";
+                return null;
+            }
+
+            error = null;
+            using var stream = new FileStream(
+                path,
+                FileMode.Open,
+                FileAccess.Read,
+                FileShare.ReadWrite | FileShare.Delete);
+            byte[] bytes = new byte[stream.Length];
+            int read = 0;
+            while (read < bytes.Length)
+            {
+                int chunk = stream.Read(bytes, read, bytes.Length - read);
+                if (chunk <= 0)
+                {
+                    break;
+                }
+
+                read += chunk;
+            }
+
+            if (read != bytes.Length)
+            {
+                Array.Resize(ref bytes, read);
+            }
+
+            return bytes;
+        }
+        catch (Exception ex)
+        {
+            error = $"读取失败：{ex.Message}";
+            return null;
+        }
+    }
+
     private static bool LooksBinary(byte[] bytes)
     {
         int count = Math.Min(bytes.Length, BinaryProbeBytes);
+        if (count == 0)
+        {
+            return false;
+        }
+
+        int suspicious = 0;
         for (int i = 0; i < count; i++)
         {
             if (bytes[i] == 0)
             {
                 return true;
             }
+
+            if (bytes[i] < 0x09
+                || (bytes[i] > 0x0D && bytes[i] < 0x20)
+                || bytes[i] == 0x7F)
+            {
+                suspicious++;
+            }
         }
 
-        return false;
+        return suspicious * 20 > count;
     }
 
     private static (Encoding Encoding, int BomLength) DetectEncoding(byte[] bytes)

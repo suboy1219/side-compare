@@ -54,6 +54,7 @@ public sealed class DirectoryStats
     public int ScanErrors { get; set; }
     public int LeftFileCount { get; set; }
     public int RightFileCount { get; set; }
+    public int FilteredFileCount { get; set; }
     public long LeftBytes { get; set; }
     public long RightBytes { get; set; }
     public long ElapsedMs { get; set; }
@@ -61,10 +62,43 @@ public sealed class DirectoryStats
     public int ChangedFiles => DifferentFiles + LeftOnlyFiles + RightOnlyFiles;
 }
 
+public enum FilteredReason
+{
+    VersionControl,
+    UnityCache,
+    DotPrefixed,
+    Custom
+}
+
+public sealed class FilteredItem
+{
+    public required string Name { get; init; }
+    public required string RelativePath { get; init; }
+    public bool OnLeft { get; init; }
+    public bool OnRight { get; init; }
+    public bool IsDirectory { get; init; }
+    public FilteredReason Reason { get; init; }
+
+    public string LocationText => OnLeft && OnRight
+        ? "两侧"
+        : OnLeft
+            ? "左侧"
+            : "右侧";
+
+    public string ReasonText => Reason switch
+    {
+        FilteredReason.UnityCache => "Unity 缓存目录",
+        FilteredReason.DotPrefixed => "点号开头",
+        FilteredReason.Custom => "自定义规则",
+        _ => "版本库目录"
+    };
+}
+
 public sealed class DirectoryDiffResult
 {
     public required DirItem Root { get; init; }
     public required DirectoryStats Stats { get; init; }
+    public IReadOnlyList<FilteredItem> Filtered { get; init; } = Array.Empty<FilteredItem>();
 }
 
 public static class DirectoryDiff
@@ -74,10 +108,18 @@ public static class DirectoryDiff
         string rightRoot,
         FileFilter? filter = null,
         IProgress<DirectoryCompareProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        DirectoryExclusionPolicy? exclusions = null,
+        CompareSpeedMode speedMode = CompareSpeedMode.Auto,
+        CompareSpeedControl? speedControl = null)
     {
         var watch = Stopwatch.StartNew();
-        var context = new BuildContext(filter ?? FileFilter.All, progress, cancellationToken);
+        var context = new BuildContext(
+            filter ?? FileFilter.All,
+            exclusions ?? new DirectoryExclusionPolicy(null),
+            speedControl ?? new CompareSpeedControl(speedMode),
+            progress,
+            cancellationToken);
         var root = new DirItem { Name = string.Empty, RelativePath = string.Empty, IsDirectory = true };
 
         context.BuildChildren(root, leftRoot.TrimEnd('\\', '/'), rightRoot.TrimEnd('\\', '/'), 0);
@@ -86,41 +128,68 @@ public static class DirectoryDiff
 
         var stats = new DirectoryStats();
         Accumulate(root, stats);
+        stats.FilteredFileCount = context.FilteredFileCount;
         stats.ElapsedMs = watch.ElapsedMilliseconds;
         progress?.Report(new DirectoryCompareProgress { Stage = "完成", Done = 1, Total = 1 });
 
-        return new DirectoryDiffResult { Root = root, Stats = stats };
+        return new DirectoryDiffResult { Root = root, Stats = stats, Filtered = context.GetFilteredItems() };
     }
 
     private sealed class BuildContext
     {
         private const int MaxDepth = 64;
-        private const int BufferSize = 128 * 1024;
 
         private readonly FileFilter _filter;
+        private readonly DirectoryExclusionPolicy _exclusions;
+        private readonly CompareSpeedControl _speed;
+        private readonly ReadThrottle _readThrottle;
         private readonly IProgress<DirectoryCompareProgress>? _progress;
         private readonly CancellationToken _cancellationToken;
         private readonly List<(DirItem Item, string Left, string Right)> _pending = new();
+        private readonly Dictionary<string, FilteredAccumulator> _filtered =
+            new(StringComparer.OrdinalIgnoreCase);
+        private readonly HashSet<string> _filteredFiles = new(StringComparer.OrdinalIgnoreCase);
         private readonly object _progressLock = new();
 
         private int _scannedDirectories;
         private int _compareErrors;
 
+        private sealed class FilteredAccumulator
+        {
+            public required string Name { get; init; }
+            public required string RelativePath { get; init; }
+            public bool OnLeft { get; set; }
+            public bool OnRight { get; set; }
+            public bool IsDirectory { get; set; }
+            public FilteredReason Reason { get; init; }
+        }
+
+        public int FilteredFileCount => _filteredFiles.Count;
+
         public BuildContext(
             FileFilter filter,
+            DirectoryExclusionPolicy exclusions,
+            CompareSpeedControl speed,
             IProgress<DirectoryCompareProgress>? progress,
             CancellationToken cancellationToken)
         {
             _filter = filter;
+            _exclusions = exclusions;
+            _speed = speed;
+            _readThrottle = ComparePerformance.CreateThrottle();
             _progress = progress;
             _cancellationToken = cancellationToken;
         }
 
+        private int CurrentDegree => ComparePerformance.MaxDegreeOfParallelism(
+            _speed.Mode,
+            Environment.ProcessorCount);
+
         public void BuildChildren(DirItem parent, string? leftDir, string? rightDir, int depth)
         {
             _cancellationToken.ThrowIfCancellationRequested();
-            var (left, leftFailed) = ListDirectory(leftDir);
-            var (right, rightFailed) = ListDirectory(rightDir);
+            var (left, leftFailed) = ListDirectory(leftDir, parent.RelativePath, true);
+            var (right, rightFailed) = ListDirectory(rightDir, parent.RelativePath, false);
             if (leftFailed || rightFailed)
             {
                 parent.ScanFailed = true;
@@ -244,6 +313,11 @@ public static class DirectoryDiff
 
         public void ComparePendingFiles()
         {
+            ComparePendingFilesAsync().GetAwaiter().GetResult();
+        }
+
+        private async Task ComparePendingFilesAsync()
+        {
             int total = _pending.Count;
             if (total == 0)
             {
@@ -252,30 +326,50 @@ public static class DirectoryDiff
 
             Report("正在比较文件内容…", 0, total);
             int done = 0;
+            var gate = new ConcurrencyGate(CurrentDegree);
+            using var modeTimer = new Timer(
+                _ => gate.SetLimit(CurrentDegree),
+                null,
+                TimeSpan.Zero,
+                TimeSpan.FromMilliseconds(100));
             var parallelOptions = new ParallelOptions
             {
-                MaxDegreeOfParallelism = Math.Clamp(Environment.ProcessorCount / 2, 1, 8),
+                MaxDegreeOfParallelism = ComparePerformance.FullSpeedMaxDegree,
                 CancellationToken = _cancellationToken
             };
 
-            Parallel.ForEach(_pending, parallelOptions, pair =>
+            await Parallel.ForEachAsync(_pending, parallelOptions, async (pair, token) =>
             {
-                bool equal;
+                gate.SetLimit(CurrentDegree);
+                await gate.WaitAsync(token).ConfigureAwait(false);
                 try
                 {
-                    equal = ContentEquals(pair.Left, pair.Right, _cancellationToken);
-                }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    equal = false;
-                    Interlocked.Increment(ref _compareErrors);
-                }
+                    bool equal;
+                    try
+                    {
+                        equal = ContentEquals(
+                            pair.Left,
+                            pair.Right,
+                            _speed,
+                            _readThrottle,
+                            token);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        equal = false;
+                        Interlocked.Increment(ref _compareErrors);
+                    }
 
-                pair.Item.Status = equal ? ItemStatus.Same : ItemStatus.Different;
-                int current = Interlocked.Increment(ref done);
-                if ((current & 7) == 0 || current == total)
+                    pair.Item.Status = equal ? ItemStatus.Same : ItemStatus.Different;
+                    int current = Interlocked.Increment(ref done);
+                    if ((current & 7) == 0 || current == total)
+                    {
+                        Report("正在比较文件内容…", current, total);
+                    }
+                }
+                finally
                 {
-                    Report("正在比较文件内容…", current, total);
+                    gate.Release();
                 }
             });
         }
@@ -302,7 +396,60 @@ public static class DirectoryDiff
                 || (right.TryGetValue(name, out var rightFacts) && rightFacts.IsDirectory);
         }
 
-        private (Dictionary<string, FileFacts> Entries, bool Failed) ListDirectory(string? path)
+        public IReadOnlyList<FilteredItem> GetFilteredItems()
+        {
+            return _filtered.Values
+                .OrderBy(item => item.RelativePath, StringComparer.CurrentCultureIgnoreCase)
+                .Select(item => new FilteredItem
+                {
+                    Name = item.Name,
+                    RelativePath = item.RelativePath,
+                    OnLeft = item.OnLeft,
+                    OnRight = item.OnRight,
+                    IsDirectory = item.IsDirectory,
+                    Reason = item.Reason
+                })
+                .ToList();
+        }
+
+        private void AddFiltered(
+            string parentRelativePath,
+            string name,
+            FilteredReason reason,
+            bool isLeft,
+            bool isDirectory)
+        {
+            string relativePath = parentRelativePath.Length == 0
+                ? name
+                : parentRelativePath + "/" + name;
+
+            if (!_filtered.TryGetValue(relativePath, out var entry))
+            {
+                entry = new FilteredAccumulator
+                {
+                    Name = name,
+                    RelativePath = relativePath,
+                    Reason = reason
+                };
+                _filtered[relativePath] = entry;
+            }
+
+            if (isLeft)
+            {
+                entry.OnLeft = true;
+            }
+            else
+            {
+                entry.OnRight = true;
+            }
+
+            entry.IsDirectory |= isDirectory;
+        }
+
+        private (Dictionary<string, FileFacts> Entries, bool Failed) ListDirectory(
+            string? path,
+            string relativeDirectory,
+            bool isLeft)
         {
             var entries = new Dictionary<string, FileFacts>(StringComparer.OrdinalIgnoreCase);
             if (string.IsNullOrEmpty(path))
@@ -319,6 +466,20 @@ public static class DirectoryDiff
                     return (entries, true);
                 }
 
+                bool unityRootChecked = false;
+                bool isUnityProjectRoot = false;
+                bool GetUnityRoot()
+                {
+                    if (!unityRootChecked)
+                    {
+                        isUnityProjectRoot = IsUnityProjectRoot(path);
+                        unityRootChecked = true;
+                    }
+
+                    return isUnityProjectRoot;
+                }
+
+                Func<bool> unityRoot = GetUnityRoot;
                 foreach (var info in directory.EnumerateFileSystemInfos("*", new EnumerationOptions
                 {
                     IgnoreInaccessible = true,
@@ -328,14 +489,35 @@ public static class DirectoryDiff
                 }))
                 {
                     _cancellationToken.ThrowIfCancellationRequested();
-                    if (DirectoryExclusions.IsExcluded(info.Name))
+                    bool isDirectory = (info.Attributes & FileAttributes.Directory) != 0;
+                    FilteredReason? reason = _exclusions.Match(info.Name, unityRoot);
+                    if (reason != null)
                     {
+                        string relativePath = relativeDirectory.Length == 0
+                            ? info.Name
+                            : relativeDirectory + "/" + info.Name;
+                        if (_exclusions.IsRestored(relativePath))
+                        {
+                            reason = null;
+                        }
+                    }
+
+                    if (reason != null)
+                    {
+                        AddFiltered(
+                            relativeDirectory,
+                            info.Name,
+                            reason.Value,
+                            isLeft,
+                            isDirectory);
                         continue;
                     }
 
-                    bool isDirectory = (info.Attributes & FileAttributes.Directory) != 0;
                     if (!isDirectory && !_filter.Matches(info.Name))
                     {
+                        _filteredFiles.Add(relativeDirectory.Length == 0
+                            ? info.Name
+                            : relativeDirectory + "/" + info.Name);
                         continue;
                     }
 
@@ -360,29 +542,41 @@ public static class DirectoryDiff
             return (entries, failed);
         }
 
-        private static bool ContentEquals(string leftPath, string rightPath, CancellationToken cancellationToken)
+        private static bool IsUnityProjectRoot(string? path)
         {
+            return !string.IsNullOrEmpty(path)
+                && Directory.Exists(Path.Combine(path, "Assets"));
+        }
+
+        private static bool ContentEquals(
+            string leftPath,
+            string rightPath,
+            CompareSpeedControl speed,
+            ReadThrottle throttle,
+            CancellationToken cancellationToken)
+        {
+            int bufferSize = ComparePerformance.BufferSize(speed.Mode);
             using var left = new FileStream(
                 leftPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
-                BufferSize, FileOptions.SequentialScan);
+                bufferSize, FileOptions.SequentialScan);
             using var right = new FileStream(
                 rightPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
-                BufferSize, FileOptions.SequentialScan);
+                bufferSize, FileOptions.SequentialScan);
 
             if (left.Length != right.Length)
             {
                 return false;
             }
 
-            byte[] leftBuffer = ArrayPool<byte>.Shared.Rent(BufferSize);
-            byte[] rightBuffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+            byte[] leftBuffer = ArrayPool<byte>.Shared.Rent(bufferSize);
+            byte[] rightBuffer = ArrayPool<byte>.Shared.Rent(bufferSize);
             try
             {
                 while (true)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    int leftRead = ReadFull(left, leftBuffer);
-                    int rightRead = ReadFull(right, rightBuffer);
+                    int leftRead = ReadFull(left, leftBuffer, bufferSize);
+                    int rightRead = ReadFull(right, rightBuffer, bufferSize);
                     if (leftRead != rightRead)
                     {
                         return false;
@@ -397,6 +591,15 @@ public static class DirectoryDiff
                     {
                         return false;
                     }
+
+                    if (speed.Mode == CompareSpeedMode.Auto)
+                    {
+                        throttle.Account(leftRead + rightRead);
+                    }
+                    else
+                    {
+                        throttle.Idle();
+                    }
                 }
             }
             finally
@@ -406,12 +609,12 @@ public static class DirectoryDiff
             }
         }
 
-        private static int ReadFull(Stream stream, byte[] buffer)
+        private static int ReadFull(Stream stream, byte[] buffer, int bufferSize)
         {
             int total = 0;
-            while (total < BufferSize)
+            while (total < bufferSize)
             {
-                int read = stream.Read(buffer, total, BufferSize - total);
+                int read = stream.Read(buffer, total, bufferSize - total);
                 if (read <= 0)
                 {
                     break;

@@ -2,11 +2,13 @@ using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 using Microsoft.Win32;
 using SideCompare.Directories;
+using SideCompare.Interop;
 using SideCompare.ViewModels;
 
 namespace SideCompare;
@@ -20,29 +22,47 @@ public partial class MainWindow : Window
 
     private readonly DirectoryViewModel _vm = new();
     private readonly AppSettings _settings;
+    private ColorScheme _colorScheme = new();
     private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
     private DirectoryDiffResult? _result;
     private CancellationTokenSource? _cts;
+    private CompareSpeedControl? _compareSpeed;
     private bool _syncingScroll;
     private bool _syncingSelection;
     private bool _resetPending;
     private string _lastLeftRoot = string.Empty;
     private string _lastRightRoot = string.Empty;
-    private List<CompareTypeProfile> _customTypes = [];
+    private List<CompareTypeGroup> _customTypes = [];
+    private List<DirectoryExclusionRule> _exclusionRules = [];
+    private Dictionary<string, HashSet<string>> _restoredByPair =
+        new(StringComparer.OrdinalIgnoreCase);
+    private HashSet<string> _restoredDirectories = new(StringComparer.OrdinalIgnoreCase);
     private bool _syncingCompareType;
+    private List<string> _leftHistory = [];
+    private List<string> _rightHistory = [];
+    private DirRow? _pressedRow;
+    private Point _pressedPoint;
 
     public MainWindow()
     {
         _settings = AppSettings.Load();
+        _colorScheme = ColorTheme.Normalize(_settings.Colors);
+        ColorTheme.Apply(_colorScheme);
         InitializeComponent();
         DataContext = _vm;
 
         _vm.OnlyDifferences = _settings.OnlyDifferences;
+        _vm.IsFullSpeed = _settings.FullSpeed;
         _vm.FilterText = _settings.FilterText ?? FileFilter.DefaultText;
         _customTypes = CompareTypeCatalog.CreateCustomList(_settings.CustomCompareTypes);
-        RefreshCompareTypes(_settings.SelectedCompareType);
+        _exclusionRules = DirectoryExclusions.Normalize(_settings.ExclusionRules);
+        _restoredByPair = LoadRestoredDirectories(_settings.RestoredDirectories);
+        _leftHistory = PathHistory.Create(_settings.LeftFolderHistory, _settings.LeftFolder);
+        _rightHistory = PathHistory.Create(_settings.RightFolderHistory, _settings.RightFolder);
+        InitializeCompareTypes();
         _vm.LeftPath = _settings.LeftFolder ?? string.Empty;
         _vm.RightPath = _settings.RightFolder ?? string.Empty;
+        _vm.PropertyChanged += OnViewModelPropertyChanged;
 
         Width = Math.Max(MinWidth, _settings.Width);
         Height = Math.Max(MinHeight, _settings.Height);
@@ -68,11 +88,11 @@ public partial class MainWindow : Window
         }
     }
 
-    private async void OnLoaded(object sender, RoutedEventArgs e)
+    private void OnLoaded(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(_vm.LeftPath) && !string.IsNullOrWhiteSpace(_vm.RightPath))
         {
-            await CompareAsync();
+            ResetResultForPendingCompare("目录已恢复，点击「对比分析」开始");
         }
         else
         {
@@ -84,16 +104,48 @@ public partial class MainWindow : Window
 
     private void SetIdleState()
     {
-        SetStatus("选择左右两个目录开始对比", NeutralBrush);
+        SetStatus("选择左右两个目录，然后点击「对比分析」", NeutralBrush);
         _vm.DetailText = string.Empty;
+        ResetCompareProgress();
         _vm.ShowEmptyNotice = true;
-        _vm.EmptyNotice = "左侧选一个目录，右侧选一个目录，然后开始对比";
+        _vm.EmptyNotice = "左侧选一个目录，右侧选一个目录，然后点击「对比分析」";
+    }
+
+    private void ResetResultForPendingCompare(string notice)
+    {
+        _cts?.Cancel();
+        _cts?.Dispose();
+        _cts = null;
+        _compareSpeed = null;
+        _result = null;
+        _lastLeftRoot = string.Empty;
+        _lastRightRoot = string.Empty;
+        _expanded.Clear();
+        _vm.Rows = Array.Empty<DirRow>();
+        _vm.FilteredCount = 0;
+        _vm.FilteredFileCount = 0;
+        _vm.DetailText = string.Empty;
+        _vm.IsBusy = false;
+        ResetCompareProgress();
+        _vm.ShowEmptyNotice = true;
+        _vm.EmptyNotice = notice;
+        SetStatus("点击「对比分析」开始", NeutralBrush);
     }
 
     private async Task CompareAsync()
     {
         string left = _vm.LeftPath.Trim();
         string right = _vm.RightPath.Trim();
+        if (left.Length > 0 && Directory.Exists(left))
+        {
+            PathHistory.Add(_leftHistory, left);
+        }
+
+        if (right.Length > 0 && Directory.Exists(right))
+        {
+            PathHistory.Add(_rightHistory, right);
+        }
+
         if (left.Length == 0 || right.Length == 0)
         {
             SetStatus("请先选择左右两个目录", NeutralBrush);
@@ -114,6 +166,15 @@ public partial class MainWindow : Window
             return;
         }
 
+        string restoreKey = GetRestoreKey(left, right);
+        if (!_restoredByPair.TryGetValue(restoreKey, out var restored))
+        {
+            restored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            _restoredByPair[restoreKey] = restored;
+        }
+
+        _restoredDirectories = restored;
+
         _cts?.Cancel();
         _cts?.Dispose();
         var cts = new CancellationTokenSource();
@@ -127,7 +188,10 @@ public partial class MainWindow : Window
 
         _result = null;
         _vm.Rows = Array.Empty<DirRow>();
+        _vm.FilteredCount = 0;
+        _vm.FilteredFileCount = 0;
         _vm.IsBusy = true;
+        ResetCompareProgress();
         _vm.ShowEmptyNotice = false;
         _vm.DetailText = string.Empty;
         SetStatus("正在扫描目录…", NeutralBrush);
@@ -141,16 +205,42 @@ public partial class MainWindow : Window
                     return;
                 }
 
-                _vm.DetailText = p.Total > 0
-                    ? $"{p.Stage} {p.Done:N0} / {p.Total:N0}"
-                    : $"{p.Stage}已扫描 {p.Done:N0} 个文件夹";
+                if (p.Total > 0)
+                {
+                    int percent = Math.Clamp((int)Math.Round(p.Done * 100.0 / p.Total), 0, 100);
+                    _vm.ProgressIsIndeterminate = false;
+                    _vm.CompareProgress = percent;
+                    _vm.DetailText = $"{p.Stage} {percent}% · {p.Done:N0} / {p.Total:N0}";
+                }
+                else
+                {
+                    _vm.ProgressIsIndeterminate = true;
+                    _vm.DetailText = $"{p.Stage}已扫描 {p.Done:N0} 个文件夹";
+                }
+
+                if (!string.Equals(_vm.StatusText, p.Stage, StringComparison.Ordinal))
+                {
+                    SetStatus(p.Stage, NeutralBrush);
+                }
             });
 
             string leftRoot = left;
             string rightRoot = right;
             var filter = FileFilter.Parse(_vm.FilterText);
+            var exclusions = new DirectoryExclusionPolicy(_exclusionRules, _restoredDirectories);
+            var speedMode = _vm.IsFullSpeed ? CompareSpeedMode.Full : CompareSpeedMode.Auto;
+            var speedControl = new CompareSpeedControl(speedMode);
+            _compareSpeed = speedControl;
             var result = await Task.Run(
-                () => DirectoryDiff.Compare(leftRoot, rightRoot, filter, progress, cts.Token),
+                () => DirectoryDiff.Compare(
+                    leftRoot,
+                    rightRoot,
+                    filter,
+                    progress,
+                    cts.Token,
+                    exclusions,
+                    speedMode,
+                    speedControl),
                 cts.Token);
 
             if (cts.IsCancellationRequested)
@@ -173,8 +263,19 @@ public partial class MainWindow : Window
             if (ReferenceEquals(_cts, cts))
             {
                 _vm.IsBusy = false;
+                _compareSpeed = null;
             }
         }
+    }
+
+    private void OnViewModelPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName != nameof(DirectoryViewModel.IsFullSpeed))
+        {
+            return;
+        }
+
+        _compareSpeed?.Mode = _vm.IsFullSpeed ? CompareSpeedMode.Full : CompareSpeedMode.Auto;
     }
 
     private void ApplyResult(DirectoryDiffResult result, string leftRoot, string rightRoot)
@@ -182,6 +283,8 @@ public partial class MainWindow : Window
         _result = result;
         _lastLeftRoot = leftRoot;
         _lastRightRoot = rightRoot;
+        _vm.FilteredCount = result.Filtered.Count;
+        _vm.FilteredFileCount = result.Stats.FilteredFileCount;
 
         var stats = result.Stats;
         _vm.LeftTitle = GetFolderTitle(leftRoot);
@@ -219,6 +322,16 @@ public partial class MainWindow : Window
         if (stats.ScanErrors > 0)
         {
             detail += $" · {stats.ScanErrors:N0} 个目录无法读取";
+        }
+
+        if (result.Filtered.Count > 0)
+        {
+            detail += $" · 已过滤 {result.Filtered.Count:N0} 个项目";
+        }
+
+        if (stats.FilteredFileCount > 0)
+        {
+            detail += $" · {stats.FilteredFileCount:N0} 个文件类型未匹配";
         }
 
         _vm.DetailText = detail;
@@ -326,23 +439,29 @@ public partial class MainWindow : Window
         _vm.StatusColor = brush;
     }
 
-    private async void BrowseLeft_Click(object sender, RoutedEventArgs e)
+    private void ResetCompareProgress()
+    {
+        _vm.CompareProgress = 0;
+        _vm.ProgressIsIndeterminate = true;
+    }
+
+    private void BrowseLeft_Click(object sender, RoutedEventArgs e)
     {
         string? path = PickFolder("选择左侧目录", _vm.LeftPath);
         if (path != null)
         {
             _vm.LeftPath = path;
-            await CompareAsync();
+            ResetResultForPendingCompare("已选择左侧目录，点击「对比分析」开始");
         }
     }
 
-    private async void BrowseRight_Click(object sender, RoutedEventArgs e)
+    private void BrowseRight_Click(object sender, RoutedEventArgs e)
     {
         string? path = PickFolder("选择右侧目录", _vm.RightPath);
         if (path != null)
         {
             _vm.RightPath = path;
-            await CompareAsync();
+            ResetResultForPendingCompare("已选择右侧目录，点击「对比分析」开始");
         }
     }
 
@@ -372,13 +491,73 @@ public partial class MainWindow : Window
         RebuildRows();
     }
 
-    private async void Swap_Click(object sender, RoutedEventArgs e)
+    private void FilteredItems_Click(object sender, RoutedEventArgs e)
+    {
+        if (_result == null)
+        {
+            return;
+        }
+
+        var window = new FilteredItemsWindow(
+            _result.Filtered,
+            _result.Stats.FilteredFileCount,
+            _exclusionRules,
+            _restoredDirectories.Count > 0)
+        {
+            Owner = this
+        };
+        window.ShowDialog();
+
+        if (window.UpdatedRules != null)
+        {
+            ApplyExclusionRules(window.UpdatedRules);
+            return;
+        }
+
+        if (window.ClearRestored)
+        {
+            _restoredDirectories.Clear();
+            _restoredByPair.Remove(GetRestoreKey(_vm.LeftPath.Trim(), _vm.RightPath.Trim()));
+            PersistRestoredDirectories();
+            if (_result != null)
+            {
+                _ = CompareAsync();
+            }
+
+            return;
+        }
+
+        if (window.RestoredPaths.Count > 0)
+        {
+            foreach (string path in window.RestoredPaths)
+            {
+                _restoredDirectories.Add(path);
+            }
+
+            PersistRestoredDirectories();
+            if (_result != null)
+            {
+                _ = CompareAsync();
+            }
+        }
+    }
+
+    private void ApplyExclusionRules(IReadOnlyList<DirectoryExclusionRule> rules)
+    {
+        _exclusionRules = rules.Select(rule => rule.Clone()).ToList();
+        _settings.ExclusionRules = _exclusionRules.Select(rule => rule.Clone()).ToList();
+        _settings.Save();
+
+        if (_result != null)
+        {
+            _ = CompareAsync();
+        }
+    }
+
+    private void Swap_Click(object sender, RoutedEventArgs e)
     {
         (_vm.LeftPath, _vm.RightPath) = (_vm.RightPath, _vm.LeftPath);
-        if (!string.IsNullOrWhiteSpace(_vm.LeftPath) && !string.IsNullOrWhiteSpace(_vm.RightPath))
-        {
-            await CompareAsync();
-        }
+        ResetResultForPendingCompare("已交换左右两侧，点击「对比分析」开始");
     }
 
     private void ExpandAll_Click(object sender, RoutedEventArgs e)
@@ -398,6 +577,53 @@ public partial class MainWindow : Window
         RebuildRows();
     }
 
+    private void List_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        _pressedRow = null;
+        if (sender is not ListBox list)
+        {
+            return;
+        }
+
+        var container = ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) as ListBoxItem;
+        if (container?.DataContext is DirRow row)
+        {
+            _pressedRow = row;
+            _pressedPoint = e.GetPosition(list);
+        }
+    }
+
+    private void List_PreviewMouseLeftButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        DirRow? pressedRow = _pressedRow;
+        _pressedRow = null;
+        if (pressedRow == null || sender is not ListBox list)
+        {
+            return;
+        }
+
+        Point released = e.GetPosition(list);
+        if (Math.Abs(released.X - _pressedPoint.X) > SystemParameters.MinimumHorizontalDragDistance
+            || Math.Abs(released.Y - _pressedPoint.Y) > SystemParameters.MinimumVerticalDragDistance)
+        {
+            return;
+        }
+
+        var container = ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) as ListBoxItem;
+        if (container?.DataContext is not DirRow row || !ReferenceEquals(row, pressedRow))
+        {
+            return;
+        }
+
+        if (!row.IsDirectory)
+        {
+            return;
+        }
+
+        ActivateRow(row);
+        e.Handled = true;
+    }
+
     private void List_MouseDoubleClick(object sender, MouseButtonEventArgs e)
     {
         if (sender is not ListBox list)
@@ -406,13 +632,45 @@ public partial class MainWindow : Window
         }
 
         var container = ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) as ListBoxItem;
-        if (container?.DataContext is not DirRow row)
+        if (container?.DataContext is not DirRow row || row.IsDirectory)
         {
             return;
         }
 
         ActivateRow(row);
         e.Handled = true;
+    }
+
+    private void List_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
+    {
+        if (sender is not ListBox list
+            || ItemsControl.ContainerFromElement(list, e.OriginalSource as DependencyObject) is not ListBoxItem container
+            || container.DataContext is not DirRow row)
+        {
+            return;
+        }
+
+        string path = ReferenceEquals(list, LeftList) ? row.LeftFullPath : row.RightFullPath;
+        if (string.IsNullOrEmpty(path))
+        {
+            return;
+        }
+
+        try
+        {
+            Point screen = PointToScreen(e.GetPosition(this));
+            ShellContextMenu.Show(
+                new System.Windows.Interop.WindowInteropHelper(this).Handle,
+                path,
+                (int)Math.Round(screen.X),
+                (int)Math.Round(screen.Y));
+            e.Handled = true;
+        }
+        catch (Exception ex)
+        {
+            SetStatus("无法打开系统右键菜单：" + ex.Message, ErrorBrush);
+            e.Handled = true;
+        }
     }
 
     private void List_PreviewKeyDown(object sender, KeyEventArgs e)
@@ -610,156 +868,109 @@ public partial class MainWindow : Window
         }
     }
 
-    private void FilterBox_KeyDown(object sender, KeyEventArgs e)
+    private void LeftHistory_Click(object sender, RoutedEventArgs e)
     {
-        if (e.Key == Key.Enter)
-        {
-            e.Handled = true;
-            _ = CompareAsync();
-        }
+        ShowHistoryMenu(LeftHistoryButton, _leftHistory, isLeft: true);
     }
 
-    private void RefreshCompareTypes(string? preferredName)
+    private void RightHistory_Click(object sender, RoutedEventArgs e)
     {
-        var items = CompareTypeCatalog.CreateDisplayList(_customTypes);
-        _syncingCompareType = true;
-        try
+        ShowHistoryMenu(RightHistoryButton, _rightHistory, isLeft: false);
+    }
+
+    private void ShowHistoryMenu(Button anchor, List<string> history, bool isLeft)
+    {
+        var menu = new ContextMenu
         {
-            CompareTypeBox.ItemsSource = items;
-            var selected = CompareTypeCatalog.FindByName(items, preferredName);
-            if (selected == null || !SamePatterns(selected.Patterns, _vm.FilterText))
+            PlacementTarget = anchor,
+            Placement = PlacementMode.Bottom,
+            MinWidth = 280
+        };
+
+        if (history.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "暂无历史目录", IsEnabled = false });
+        }
+        else
+        {
+            foreach (string path in history)
             {
-                selected = CompareTypeCatalog.FindByPatterns(items, _vm.FilterText);
+                var item = new MenuItem
+                {
+                    Header = new TextBlock
+                    {
+                        Text = path,
+                        MaxWidth = 560,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    },
+                    ToolTip = Directory.Exists(path) ? path : path + "\n（目录不存在）",
+                    Padding = new Thickness(8, 5, 16, 5)
+                };
+                string target = path;
+                item.Click += (_, _) =>
+                {
+                    if (isLeft)
+                    {
+                        _vm.LeftPath = target;
+                    }
+                    else
+                    {
+                        _vm.RightPath = target;
+                    }
+
+                    ResetResultForPendingCompare(isLeft
+                        ? "已选择左侧目录，点击「对比分析」开始"
+                        : "已选择右侧目录，点击「对比分析」开始");
+                };
+                menu.Items.Add(item);
             }
-
-            CompareTypeBox.SelectedItem = selected ?? CompareTypeCatalog.Custom;
-        }
-        finally
-        {
-            _syncingCompareType = false;
         }
 
-        UpdateCompareTypeActions();
+        menu.Items.Add(new Separator());
+        var clear = new MenuItem { Header = "清除历史" };
+        clear.Click += (_, _) => history.Clear();
+        menu.Items.Add(clear);
+
+        menu.IsOpen = true;
     }
 
     private void CompareType_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
-        if (_syncingCompareType || CompareTypeBox.SelectedItem is not CompareTypeProfile profile)
-        {
-            UpdateCompareTypeActions();
-            return;
-        }
-
-        if (profile.IsCustomPlaceholder)
-        {
-            UpdateCompareTypeActions();
-            FilterBox.Focus();
-            FilterBox.SelectAll();
-            return;
-        }
-
-        _settings.SelectedCompareType = profile.Name;
-        if (!SamePatterns(profile.Patterns, _vm.FilterText))
-        {
-            ApplyCompareType(profile);
-            return;
-        }
-
-        UpdateCompareTypeActions();
-    }
-
-    private void ApplyCompareType(CompareTypeProfile profile)
-    {
-        _syncingCompareType = true;
-        try
-        {
-            _vm.FilterText = profile.Patterns;
-            if (CompareTypeBox.ItemsSource is IEnumerable<CompareTypeProfile> items)
-            {
-                CompareTypeBox.SelectedItem = CompareTypeCatalog.FindByName(items, profile.Name) ?? profile;
-            }
-
-            _settings.SelectedCompareType = profile.Name;
-        }
-        finally
-        {
-            _syncingCompareType = false;
-        }
-
-        UpdateCompareTypeActions();
-        _ = CompareAsync();
-    }
-
-    private void FilterBox_TextChanged(object sender, TextChangedEventArgs e)
-    {
-        if (_syncingCompareType || !IsLoaded
-            || CompareTypeBox.ItemsSource is not IEnumerable<CompareTypeProfile> items)
+        if (_syncingCompareType || CompareTypeBox.SelectedItem is not CompareTypeGroup group)
         {
             return;
         }
 
-        var match = CompareTypeCatalog.FindByPatterns(items, FilterBox.Text);
-        _syncingCompareType = true;
-        try
+        if (group.IsCreateNew)
         {
-            CompareTypeBox.SelectedItem = match ?? CompareTypeCatalog.Custom;
-        }
-        finally
-        {
-            _syncingCompareType = false;
-        }
-
-        UpdateCompareTypeActions();
-    }
-
-    private void UpdateCompareTypeActions()
-    {
-        if (DeleteTypeButton == null)
-        {
+            CreateCompareType(_vm.FilterText, _settings.SelectedCompareType, startEmpty: true);
             return;
         }
 
-        DeleteTypeButton.IsEnabled = CompareTypeBox.SelectedItem is CompareTypeProfile profile
-            && !profile.BuiltIn
-            && !profile.IsCustomPlaceholder;
+        ApplyCompareType(group);
     }
 
-    private static bool SamePatterns(string? left, string? right)
+    private void EditCompareType_Click(object sender, RoutedEventArgs e)
     {
-        return string.Equals(
-            (left ?? string.Empty).Trim(),
-            (right ?? string.Empty).Trim(),
-            StringComparison.OrdinalIgnoreCase);
-    }
-
-    private void FilterDefault_Click(object sender, RoutedEventArgs e)
-    {
-        ApplyCompareType(CompareTypeCatalog.Code);
-    }
-
-    private void FilterAll_Click(object sender, RoutedEventArgs e)
-    {
-        ApplyCompareType(CompareTypeCatalog.All);
-    }
-
-    private void FilterSave_Click(object sender, RoutedEventArgs e)
-    {
-        string patterns = _vm.FilterText.Trim();
-        if (patterns.Length == 0)
+        if (CompareTypeBox.SelectedItem is CompareTypeGroup group
+            && !group.IsCreateNew
+            && !group.BuiltIn)
         {
-            MessageBox.Show(this, "比对规则不能为空。填 * 表示比对全部文件。",
-                "保存比对类型", MessageBoxButton.OK, MessageBoxImage.Information);
+            EditCompareType(group);
             return;
         }
 
-        string suggested = CompareTypeBox.SelectedItem is CompareTypeProfile selected
-            && !selected.BuiltIn
-            && !selected.IsCustomPlaceholder
-            ? selected.Name
-            : "我的类型";
-        var dialog = new CompareTypeNameWindow(
-            suggested,
-            CompareTypeCatalog.BuiltIns.Select(profile => profile.Name))
+        CreateCompareType(CompareTypeBox.SelectedItem is CompareTypeGroup selected
+            && !selected.IsCreateNew
+            ? selected.FilterText
+            : _vm.FilterText,
+            _settings.SelectedCompareType,
+            startEmpty: false);
+    }
+
+    private void Colors_Click(object sender, RoutedEventArgs e)
+    {
+        var dialog = new ColorSettingsWindow(_colorScheme)
         {
             Owner = this
         };
@@ -768,69 +979,190 @@ public partial class MainWindow : Window
             return;
         }
 
-        string name = dialog.TypeName;
-        var existing = _customTypes.FirstOrDefault(
-            profile => string.Equals(profile.Name, name, StringComparison.OrdinalIgnoreCase));
-        if (existing != null)
-        {
-            var answer = MessageBox.Show(
-                this,
-                $"已存在自定义类型「{existing.Name}」，是否用当前规则覆盖？",
-                "保存比对类型",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Question,
-                MessageBoxResult.No);
-            if (answer != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            existing.Patterns = patterns;
-        }
-        else
-        {
-            _customTypes.Add(new CompareTypeProfile { Name = name, Patterns = patterns });
-        }
-
-        PersistCompareTypes(name);
-        RefreshCompareTypes(name);
-        SetStatus($"已保存比对类型「{name}」", NeutralBrush);
+        _colorScheme = dialog.Scheme;
+        ColorTheme.Apply(_colorScheme);
+        _settings.Colors = _colorScheme.Clone();
+        _settings.Save();
     }
 
-    private void FilterDelete_Click(object sender, RoutedEventArgs e)
+    private void InitializeCompareTypes()
     {
-        if (CompareTypeBox.SelectedItem is not CompareTypeProfile profile
-            || profile.BuiltIn
-            || profile.IsCustomPlaceholder)
+        var groups = CompareTypeCatalog.CreateDisplayList(_customTypes);
+        var selected = CompareTypeCatalog.FindByName(groups, _settings.SelectedCompareType)
+            ?? CompareTypeCatalog.FindByFilterText(groups, _vm.FilterText);
+
+        if (selected == null)
         {
+            string normalized = CompareTypeCatalog.NormalizeFilterText(_vm.FilterText);
+            string defaultCode = CompareTypeCatalog.NormalizeFilterText(FileFilter.DefaultText);
+            if (normalized != "*" && normalized != defaultCode)
+            {
+                selected = new CompareTypeGroup
+                {
+                    Name = CompareTypeCatalog.CreateUniqueName(groups, "未命名类型"),
+                    FilterText = normalized
+                };
+                _customTypes.Add(selected);
+            }
+        }
+
+        if (selected != null)
+        {
+            _vm.FilterText = selected.FilterText;
+        }
+
+        RefreshCompareTypes(selected?.Name);
+    }
+
+    private void RefreshCompareTypes(string? preferredName)
+    {
+        var groups = CompareTypeCatalog.CreateDisplayList(_customTypes);
+        _syncingCompareType = true;
+        try
+        {
+            CompareTypeBox.ItemsSource = groups;
+            var selected = CompareTypeCatalog.FindByName(groups, preferredName)
+                ?? CompareTypeCatalog.FindByFilterText(groups, _vm.FilterText)
+                ?? CompareTypeCatalog.Code;
+            CompareTypeBox.SelectedItem = selected;
+            _vm.FilterText = selected.FilterText;
+            _settings.SelectedCompareType = selected.Name;
+        }
+        finally
+        {
+            _syncingCompareType = false;
+        }
+
+        UpdateCompareTypeSummary();
+    }
+
+    private void ApplyCompareType(CompareTypeGroup group)
+    {
+        _vm.FilterText = group.FilterText;
+        _syncingCompareType = true;
+        try
+        {
+            var groups = CompareTypeBox.ItemsSource as IEnumerable<CompareTypeGroup>;
+            var actual = groups == null ? null : CompareTypeCatalog.FindByName(groups, group.Name);
+            CompareTypeBox.SelectedItem = actual ?? group;
+        }
+        finally
+        {
+            _syncingCompareType = false;
+        }
+
+        _settings.SelectedCompareType = group.Name;
+        UpdateCompareTypeSummary();
+        if (_result != null)
+        {
+            _ = CompareAsync();
+        }
+    }
+
+    private void CreateCompareType(string filterText, string? fallbackName, bool startEmpty)
+    {
+        var groups = CompareTypeCatalog.CreateDisplayList(_customTypes);
+        string name = CompareTypeCatalog.CreateUniqueName(groups, "我的类型");
+        var dialog = new CompareTypeEditorWindow(
+            name,
+            filterText,
+            startEmpty,
+            canDelete: false,
+            groups.Select(group => group.Name))
+        {
+            Owner = this
+        };
+        if (dialog.ShowDialog() != true)
+        {
+            RefreshCompareTypes(fallbackName);
             return;
         }
 
-        var answer = MessageBox.Show(
-            this,
-            $"删除自定义比对类型「{profile.Name}」？",
-            "删除比对类型",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question,
-            MessageBoxResult.No);
-        if (answer != MessageBoxResult.Yes)
+        var created = new CompareTypeGroup
         {
+            Name = dialog.TypeName,
+            FilterText = dialog.FilterText
+        };
+        _customTypes.Add(created);
+        RefreshCompareTypes(created.Name);
+        PersistCompareTypes(created.Name);
+        if (_result != null)
+        {
+            _ = CompareAsync();
+        }
+    }
+
+    private void EditCompareType(CompareTypeGroup group)
+    {
+        var groups = CompareTypeCatalog.CreateDisplayList(_customTypes);
+        var target = _customTypes.FirstOrDefault(
+            candidate => string.Equals(candidate.Name, group.Name, StringComparison.OrdinalIgnoreCase))
+            ?? group;
+        var reserved = groups
+            .Select(candidate => candidate.Name)
+            .Where(candidate => !string.Equals(candidate, group.Name, StringComparison.OrdinalIgnoreCase));
+        var dialog = new CompareTypeEditorWindow(
+            group.Name,
+            group.FilterText,
+            startEmpty: false,
+            canDelete: true,
+            reserved)
+        {
+            Owner = this
+        };
+
+        if (dialog.ShowDialog() != true)
+        {
+            RefreshCompareTypes(group.Name);
             return;
         }
 
-        _customTypes.RemoveAll(
-            candidate => string.Equals(candidate.Name, profile.Name, StringComparison.OrdinalIgnoreCase));
-        PersistCompareTypes(null);
-        RefreshCompareTypes(null);
-        SetStatus($"已删除比对类型「{profile.Name}」", NeutralBrush);
+        if (dialog.DeleteRequested)
+        {
+            _customTypes.RemoveAll(
+                candidate => string.Equals(candidate.Name, target.Name, StringComparison.OrdinalIgnoreCase));
+            _vm.FilterText = CompareTypeCatalog.Code.FilterText;
+            RefreshCompareTypes(CompareTypeCatalog.Code.Name);
+            PersistCompareTypes(CompareTypeCatalog.Code.Name);
+            if (_result != null)
+            {
+                _ = CompareAsync();
+            }
+
+            return;
+        }
+
+        target.Name = dialog.TypeName;
+        target.FilterText = dialog.FilterText;
+        RefreshCompareTypes(target.Name);
+        PersistCompareTypes(target.Name);
+        if (_result != null)
+        {
+            _ = CompareAsync();
+        }
     }
 
     private void PersistCompareTypes(string? selectedName)
     {
-        _settings.CustomCompareTypes = _customTypes.Select(profile => profile.Clone()).ToList();
+        _settings.CustomCompareTypes = _customTypes.Select(group => group.Clone()).ToList();
         _settings.SelectedCompareType = selectedName;
         _settings.FilterText = _vm.FilterText;
         _settings.Save();
+    }
+
+    private void UpdateCompareTypeSummary()
+    {
+        var suffixes = FileFilter.ParseSuffixes(_vm.FilterText, out bool includesAll);
+        if (includesAll)
+        {
+            CompareTypeSummary.Text = "比对全部文件";
+            CompareTypeSummary.ToolTip = "已选择「全部文件」；版本库和构建缓存目录仍会跳过。";
+            return;
+        }
+
+        string rules = FileFilter.FormatSuffixes(suffixes);
+        CompareTypeSummary.Text = $"{suffixes.Count} 个后缀 · {rules}";
+        CompareTypeSummary.ToolTip = rules;
     }
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
@@ -876,7 +1208,7 @@ public partial class MainWindow : Window
         Window_DragOver(sender, e);
     }
 
-    private async void LeftPane_Drop(object sender, DragEventArgs e)
+    private void LeftPane_Drop(object sender, DragEventArgs e)
     {
         string? folder = ToFolder(GetFirstFile(e));
         if (folder == null)
@@ -886,10 +1218,10 @@ public partial class MainWindow : Window
 
         e.Handled = true;
         _vm.LeftPath = folder;
-        await CompareAsync();
+        ResetResultForPendingCompare("已选择左侧目录，点击「对比分析」开始");
     }
 
-    private async void RightPane_Drop(object sender, DragEventArgs e)
+    private void RightPane_Drop(object sender, DragEventArgs e)
     {
         string? folder = ToFolder(GetFirstFile(e));
         if (folder == null)
@@ -899,10 +1231,10 @@ public partial class MainWindow : Window
 
         e.Handled = true;
         _vm.RightPath = folder;
-        await CompareAsync();
+        ResetResultForPendingCompare("已选择右侧目录，点击「对比分析」开始");
     }
 
-    private async void Window_Drop(object sender, DragEventArgs e)
+    private void Window_Drop(object sender, DragEventArgs e)
     {
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
         {
@@ -938,7 +1270,7 @@ public partial class MainWindow : Window
             }
         }
 
-        await CompareAsync();
+        ResetResultForPendingCompare("已选择目录，点击「对比分析」开始");
     }
 
     private static string? ToFolder(string? path)
@@ -972,11 +1304,19 @@ public partial class MainWindow : Window
 
         _settings.LeftFolder = _vm.LeftPath;
         _settings.RightFolder = _vm.RightPath;
+        _settings.LeftFolderHistory = [.. _leftHistory];
+        _settings.RightFolderHistory = [.. _rightHistory];
         _settings.OnlyDifferences = _vm.OnlyDifferences;
+        _settings.FullSpeed = _vm.IsFullSpeed;
         _settings.FilterText = _vm.FilterText;
-        _settings.CustomCompareTypes = _customTypes.Select(profile => profile.Clone()).ToList();
-        _settings.SelectedCompareType = CompareTypeBox.SelectedItem is CompareTypeProfile selected
-            && !selected.IsCustomPlaceholder
+        _settings.CustomCompareTypes = _customTypes.Select(group => group.Clone()).ToList();
+        _settings.ExclusionRules = _exclusionRules.Select(rule => rule.Clone()).ToList();
+        _settings.RestoredDirectories = _restoredByPair.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.ToList());
+        _settings.Colors = _colorScheme.Clone();
+        _settings.SelectedCompareType = CompareTypeBox.SelectedItem is CompareTypeGroup selected
+            && !selected.IsCreateNew
             ? selected.Name
             : null;
         _settings.Maximized = WindowState == WindowState.Maximized;
@@ -994,5 +1334,53 @@ public partial class MainWindow : Window
         var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
         brush.Freeze();
         return brush;
+    }
+
+    private void PersistRestoredDirectories()
+    {
+        _settings.RestoredDirectories = _restoredByPair.ToDictionary(
+            pair => pair.Key,
+            pair => pair.Value.ToList());
+        _settings.Save();
+    }
+
+    private static Dictionary<string, HashSet<string>> LoadRestoredDirectories(
+        Dictionary<string, List<string>>? saved)
+    {
+        var result = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+        if (saved == null)
+        {
+            return result;
+        }
+
+        foreach (var pair in saved)
+        {
+            result[pair.Key] = new HashSet<string>(
+                pair.Value ?? [],
+                StringComparer.OrdinalIgnoreCase);
+        }
+
+        return result;
+    }
+
+    private static string GetRestoreKey(string left, string right)
+    {
+        string first = NormalizeRestorePath(left);
+        string second = NormalizeRestorePath(right);
+        return string.Compare(first, second, StringComparison.OrdinalIgnoreCase) <= 0
+            ? first + "|" + second
+            : second + "|" + first;
+    }
+
+    private static string NormalizeRestorePath(string path)
+    {
+        try
+        {
+            return Path.GetFullPath(path).TrimEnd('\\', '/');
+        }
+        catch (Exception)
+        {
+            return path.Trim().TrimEnd('\\', '/');
+        }
     }
 }

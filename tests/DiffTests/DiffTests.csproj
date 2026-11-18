@@ -12,9 +12,13 @@
     <Compile Include="..\..\src\SideCompare\Diff\*.cs" LinkBase="Diff"/>
     <Compile Include="..\..\src\SideCompare\Directories\DirectoryDiff.cs" LinkBase="Directories"/>
     <Compile Include="..\..\src\SideCompare\Directories\DirectoryExclusions.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\DirectoryExclusionRules.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\ComparePerformance.cs" LinkBase="Directories"/>
     <Compile Include="..\..\src\SideCompare\Directories\FileFilter.cs" LinkBase="Directories"/>
-    <Compile Include="..\..\src\SideCompare\Directories\CompareTypeProfile.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\CompareTypeGroup.cs" LinkBase="Directories"/>
     <Compile Include="..\..\src\SideCompare\Directories\CompareTypeCatalog.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\PathHistory.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Ui\HexColor.cs" LinkBase="Ui"/>
   </ItemGroup>
 
 </Project>

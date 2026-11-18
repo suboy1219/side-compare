@@ -19,7 +19,12 @@ public sealed class DirectoryViewModel : INotifyPropertyChanged
     private string _filterText = FileFilter.DefaultText;
     private Brush _statusColor = new SolidColorBrush(Color.FromRgb(0x6B, 0x72, 0x80));
     private bool _isBusy;
+    private double _compareProgress;
+    private bool _progressIsIndeterminate = true;
     private bool _onlyDifferences;
+    private bool _isFullSpeed;
+    private int _filteredCount;
+    private int _filteredFileCount;
     private bool _showEmptyNotice = true;
     private string _emptyNotice = "左侧选一个目录，右侧选一个目录，然后开始对比";
 
@@ -97,10 +102,58 @@ public sealed class DirectoryViewModel : INotifyPropertyChanged
         set => Set(ref _isBusy, value);
     }
 
+    public double CompareProgress
+    {
+        get => _compareProgress;
+        set => Set(ref _compareProgress, value);
+    }
+
+    public bool ProgressIsIndeterminate
+    {
+        get => _progressIsIndeterminate;
+        set => Set(ref _progressIsIndeterminate, value);
+    }
+
     public bool OnlyDifferences
     {
         get => _onlyDifferences;
         set => Set(ref _onlyDifferences, value);
+    }
+
+    public bool IsFullSpeed
+    {
+        get => _isFullSpeed;
+        set => Set(ref _isFullSpeed, value);
+    }
+
+    public int FilteredCount
+    {
+        get => _filteredCount;
+        set
+        {
+            if (Set(ref _filteredCount, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilteredButtonText)));
+            }
+        }
+    }
+
+    public string FilteredButtonText => FilteredCount > 0
+        ? $"已过滤 {FilteredCount:N0} 个项目"
+        : FilteredFileCount > 0
+            ? "已过滤文件"
+            : "过滤规则…";
+
+    public int FilteredFileCount
+    {
+        get => _filteredFileCount;
+        set
+        {
+            if (Set(ref _filteredFileCount, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(FilteredButtonText)));
+            }
+        }
     }
 
     public bool ShowEmptyNotice
@@ -115,14 +168,15 @@ public sealed class DirectoryViewModel : INotifyPropertyChanged
         set => Set(ref _emptyNotice, value);
     }
 
-    private void Set<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    private bool Set<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value))
         {
-            return;
+            return false;
         }
 
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        return true;
     }
 }

@@ -4,72 +4,66 @@ public static class CompareTypeCatalog
 {
     public const string AllName = "全部文件";
     public const string CodeName = "代码与文本";
-    public const string CustomName = "自定义";
+    public const string NewName = "＋ 新建类型…";
 
-    public static CompareTypeProfile All { get; } = new()
+    public static CompareTypeGroup All { get; } = new()
     {
         Name = AllName,
-        Patterns = "*",
+        FilterText = "*",
         BuiltIn = true
     };
 
-    public static CompareTypeProfile Code { get; } = new()
+    public static CompareTypeGroup Code { get; } = new()
     {
         Name = CodeName,
-        Patterns = FileFilter.DefaultText,
+        FilterText = FileFilter.DefaultText,
         BuiltIn = true
     };
 
-    public static IReadOnlyList<CompareTypeProfile> BuiltIns { get; } = [All, Code];
-
-    public static CompareTypeProfile Custom { get; } = new()
+    public static CompareTypeGroup New { get; } = new()
     {
-        Name = CustomName,
-        IsCustomPlaceholder = true
+        Name = NewName,
+        FilterText = string.Empty,
+        IsCreateNew = true
     };
 
-    public static List<CompareTypeProfile> CreateDisplayList(IEnumerable<CompareTypeProfile>? customTypes)
+    public static List<CompareTypeGroup> CreateDisplayList(IEnumerable<CompareTypeGroup>? customTypes)
     {
-        var list = new List<CompareTypeProfile>(BuiltIns.Count + 1);
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var builtIn in BuiltIns)
-        {
-            list.Add(builtIn);
-            names.Add(builtIn.Name);
-        }
-
-        foreach (var candidate in CreateCustomList(customTypes))
-        {
-            if (names.Add(candidate.Name))
-            {
-                list.Add(candidate);
-            }
-        }
-
-        list.Add(Custom);
+        var list = new List<CompareTypeGroup> { All, Code };
+        list.AddRange(CreateCustomList(customTypes));
+        list.Add(New);
         return list;
     }
 
-    public static List<CompareTypeProfile> CreateCustomList(IEnumerable<CompareTypeProfile>? customTypes)
+    public static List<CompareTypeGroup> CreateCustomList(IEnumerable<CompareTypeGroup>? customTypes)
     {
-        var list = new List<CompareTypeProfile>();
-        var names = new HashSet<string>(BuiltIns.Select(profile => profile.Name), StringComparer.OrdinalIgnoreCase);
+        var list = new List<CompareTypeGroup>();
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            AllName,
+            CodeName,
+            NewName
+        };
+
         foreach (var candidate in customTypes ?? [])
         {
             string name = (candidate.Name ?? string.Empty).Trim();
-            string patterns = (candidate.Patterns ?? string.Empty).Trim();
-            if (name.Length == 0 || patterns.Length == 0 || !names.Add(name))
+            if (name.Length == 0 || !names.Add(name))
             {
                 continue;
             }
 
-            list.Add(new CompareTypeProfile { Name = name, Patterns = patterns });
+            list.Add(new CompareTypeGroup
+            {
+                Name = name,
+                FilterText = NormalizeFilterText(candidate.FilterText)
+            });
         }
 
         return list;
     }
 
-    public static CompareTypeProfile? FindByName(IEnumerable<CompareTypeProfile> profiles, string? name)
+    public static CompareTypeGroup? FindByName(IEnumerable<CompareTypeGroup> groups, string? name)
     {
         if (string.IsNullOrWhiteSpace(name))
         {
@@ -77,28 +71,50 @@ public static class CompareTypeCatalog
         }
 
         string trimmed = name.Trim();
-        return profiles.FirstOrDefault(
-            profile => !profile.IsCustomPlaceholder
-                && string.Equals(profile.Name, trimmed, StringComparison.OrdinalIgnoreCase));
+        return groups.FirstOrDefault(
+            group => !group.IsCreateNew
+                && string.Equals(group.Name, trimmed, StringComparison.OrdinalIgnoreCase));
     }
 
-    public static CompareTypeProfile? FindByPatterns(IEnumerable<CompareTypeProfile> profiles, string? patterns)
+    public static CompareTypeGroup? FindByFilterText(IEnumerable<CompareTypeGroup> groups, string? filterText)
     {
-        if (patterns == null)
-        {
-            return null;
-        }
+        string normalized = NormalizeFilterText(filterText);
+        return groups.FirstOrDefault(
+            group => !group.IsCreateNew
+                && string.Equals(NormalizeFilterText(group.FilterText), normalized, StringComparison.OrdinalIgnoreCase));
+    }
 
-        string trimmed = patterns.Trim();
-        return profiles.FirstOrDefault(
-            profile => !profile.IsCustomPlaceholder
-                && string.Equals(profile.Patterns.Trim(), trimmed, StringComparison.OrdinalIgnoreCase));
+    public static string NormalizeFilterText(string? text)
+    {
+        var suffixes = FileFilter.ParseSuffixes(text, out bool includesAll);
+        return includesAll || suffixes.Count == 0 ? "*" : FileFilter.FormatSuffixes(suffixes);
     }
 
     public static bool IsReservedName(string name)
     {
         string trimmed = name.Trim();
-        return BuiltIns.Any(profile => string.Equals(profile.Name, trimmed, StringComparison.OrdinalIgnoreCase))
-            || string.Equals(CustomName, trimmed, StringComparison.OrdinalIgnoreCase);
+        return string.Equals(AllName, trimmed, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(CodeName, trimmed, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(NewName, trimmed, StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string CreateUniqueName(IEnumerable<CompareTypeGroup> groups, string baseName)
+    {
+        var names = new HashSet<string>(
+            groups.Select(group => group.Name),
+            StringComparer.OrdinalIgnoreCase);
+        if (!names.Contains(baseName))
+        {
+            return baseName;
+        }
+
+        for (int i = 2; ; i++)
+        {
+            string candidate = $"{baseName} {i}";
+            if (!names.Contains(candidate))
+            {
+                return candidate;
+            }
+        }
     }
 }

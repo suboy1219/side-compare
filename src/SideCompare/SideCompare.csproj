@@ -8,11 +8,16 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SideCompare</AssemblyName>
     <RootNamespace>SideCompare</RootNamespace>
-    <Version>0.1.0</Version>
+    <Version>0.1.2</Version>
     <AssemblyTitle>SideCompare 文件对比</AssemblyTitle>
     <Product>SideCompare</Product>
+    <ApplicationIcon>app.ico</ApplicationIcon>
     <SatelliteResourceLanguages>zh-Hans</SatelliteResourceLanguages>
     <ApplicationManifest>app.manifest</ApplicationManifest>
   </PropertyGroup>
+
+  <ItemGroup>
+    <Resource Include="app.ico" />
+  </ItemGroup>
 
 </Project>

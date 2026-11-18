@@ -1,5 +1,3 @@
-using System.IO;
-
 namespace SideCompare.Directories;
 
 public sealed class FileFilter
@@ -38,12 +36,13 @@ public sealed class FileFilter
     {
         var suffixes = new List<string>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        includesAll = string.IsNullOrWhiteSpace(text);
-        if (includesAll)
+        if (string.IsNullOrWhiteSpace(text))
         {
+            includesAll = true;
             return suffixes;
         }
 
+        includesAll = false;
         foreach (string raw in text.Split(Separators, StringSplitOptions.RemoveEmptyEntries))
         {
             string token = raw.Trim();

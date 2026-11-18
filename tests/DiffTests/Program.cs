@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using SideCompare.Diff;
 using SideCompare.Directories;
+using SideCompare.Ui;
 
 namespace DiffTests;
 
@@ -26,13 +27,27 @@ internal static class Program
         Run("random repeated lines", RandomRepeatedLines);
         Run("large file speed", LargeFileSpeed);
         Run("encoding detect gbk", EncodingDetectGbk);
+        Run("binary byte diff", BinaryByteDiff);
+        Run("binary appended bytes", BinaryAppendedBytes);
+        Run("binary file compare", BinaryFileCompare);
+        Run("binary preview window", BinaryPreviewWindow);
+        Run("binary full preview size", BinaryFullPreviewSize);
+        Run("binary control-byte detection", BinaryControlByteDetection);
+        Run("copy patch left to right", CopyPatchLeftToRight);
+        Run("copy patch right to left", CopyPatchRightToLeft);
+        Run("file saver keeps format", FileSaverKeepsFormat);
         Run("directory basic compare", DirectoryBasic);
         Run("directory content rules", DirectoryContentRules);
         Run("directory type mismatch", DirectoryTypeMismatch);
         Run("directory case insensitive pairing", DirectoryCaseInsensitive);
         Run("directory extension filter", DirectoryExtensionFilter);
         Run("directory exclusions", DirectoryVcsExclusions);
-        Run("compare type catalog", CompareTypeCatalogProfiles);
+        Run("directory dot-prefix exclusions", DirectoryDotPrefixExclusions);
+        Run("compare speed modes", CompareSpeedModes);
+        Run("suffix list parsing", SuffixListParsing);
+        Run("compare type groups", CompareTypeGroups);
+        Run("directory history", DirectoryHistory);
+        Run("hex colors", HexColors);
 
         Console.WriteLine();
         Console.WriteLine(_failures == 0
@@ -266,6 +281,193 @@ internal static class Program
         File.Delete(path);
     }
 
+    private static void BinaryByteDiff()
+    {
+        byte[] left = Enumerable.Range(0, 64).Select(value => (byte)value).ToArray();
+        byte[] right = (byte[])left.Clone();
+        right[17] = 0xFF;
+
+        var result = BinaryDiffer.Build(left, right);
+        Check(result.HunkCount == 1, $"one changed block (got {result.HunkCount})");
+        Check(result.DifferentByteCount == 1, $"one different byte (got {result.DifferentByteCount})");
+        Check(result.Rows.Any(row => row.Kind == RowKind.Changed), "changed row present");
+
+        var row = result.Rows.First(row => row.Kind == RowKind.Changed);
+        Check(row.Left != null && row.Right != null, "changed row has both sides");
+        Check(row.Left!.IsChanged(1) && row.Right!.IsChanged(1), "changed byte is marked on both sides");
+        Check(!row.Left.IsChanged(0), "unchanged byte is not marked");
+    }
+
+    private static void BinaryAppendedBytes()
+    {
+        byte[] left = Enumerable.Range(0, 16).Select(value => (byte)value).ToArray();
+        byte[] right = [.. left, 0xAA, 0xBB];
+
+        var result = BinaryDiffer.Build(left, right);
+        Check(result.HunkCount == 1, $"append is one hunk (got {result.HunkCount})");
+        Check(result.DifferentByteCount == 2, $"two appended bytes (got {result.DifferentByteCount})");
+        var row = result.Rows.Last();
+        Check(row.Kind == RowKind.RightOnly, "appended bytes are right-only");
+        Check(row.Right?.Offset == 16 && row.Right.IsPresent(0) && row.Right.IsPresent(1),
+            "appended bytes keep their real offset");
+        Check(row.Left == null, "appended row has no left side");
+    }
+
+    private static void BinaryFileCompare()
+    {
+        string directory = NewTempDir();
+        string left = Path.Combine(directory, "left.bin");
+        string right = Path.Combine(directory, "right.bin");
+        try
+        {
+            File.WriteAllBytes(left, [0x00, 0x01, 0x02, 0x03, 0x00]);
+            File.WriteAllBytes(right, [0x00, 0x01, 0xFF, 0x03, 0x00]);
+
+            var loaded = FileLoader.Load(left);
+            Check(loaded.IsBinary, "binary file detected");
+            Check(loaded.Error == null, "binary file is loadable");
+            Check(loaded.RawBytes != null && loaded.RawBytes.Length == 5, "binary bytes retained");
+
+            var outcome = CompareEngine.Run(left, right, new DiffOptions(), default);
+            Check(outcome.Error == null, "binary comparison succeeds");
+            Check(outcome.Diff == null, "binary comparison does not build a text diff");
+            Check(outcome.BinaryDiff != null, "binary diff is returned");
+            Check(outcome.BinaryDiff?.DifferentByteCount == 1,
+                $"one byte differs (got {outcome.BinaryDiff?.DifferentByteCount})");
+
+            string text = Path.Combine(directory, "right.txt");
+            File.WriteAllText(text, "hello", new UTF8Encoding(false));
+            var mixed = CompareEngine.Run(left, text, new DiffOptions(), default);
+            Check(mixed.Error == null, "binary vs text comparison succeeds");
+            Check(mixed.Diff == null, "binary vs text does not build a text diff");
+            Check(mixed.BinaryDiff != null, "binary vs text uses the byte view");
+            Check(mixed.BinaryDiff?.DifferentByteCount > 0, "binary vs text has byte differences");
+        }
+        finally
+        {
+            Cleanup(directory);
+        }
+    }
+
+    private static void BinaryPreviewWindow()
+    {
+        int size = (int)BinaryDiffer.MaxPreviewBytes + 1024 * 1024;
+        byte[] left = new byte[size];
+        byte[] right = (byte[])left.Clone();
+        right[^2] = 0x7F;
+
+        var result = BinaryDiffer.Build(left, right);
+        Check(result.Truncated, "large binary preview is truncated");
+        Check(result.PreviewStart > 0, "preview moves near the first difference");
+        Check(result.PreviewStart <= size - 2, "preview starts before the difference");
+        Check(result.LeftPreviewEnd >= size - 1, "preview includes the difference");
+        Check(result.DifferentByteCount == 1, $"full scan counts the late byte (got {result.DifferentByteCount})");
+        Check(result.HunkCount == 1, $"late difference is navigable (got {result.HunkCount})");
+    }
+
+    private static void BinaryFullPreviewSize()
+    {
+        byte[] data = new byte[(int)BinaryDiffer.MaxPreviewBytes];
+        new Random(1234).NextBytes(data);
+        var watch = Stopwatch.StartNew();
+        var result = BinaryDiffer.Build(data, (byte[])data.Clone());
+        watch.Stop();
+
+        int expectedRows = (int)(BinaryDiffer.MaxPreviewBytes / BinaryDiffer.BytesPerRow);
+        Check(result.Rows.Count == expectedRows,
+            $"full preview materializes every row (got {result.Rows.Count})");
+        Check(result.HunkCount == 0, "identical large files have no hunks");
+        Check(!result.Truncated, "a file exactly at the preview limit is not truncated");
+        Check(watch.ElapsedMilliseconds < 2500,
+            $"4 MB preview built in {watch.ElapsedMilliseconds} ms");
+    }
+
+    private static void BinaryControlByteDetection()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "sidecompare-controls.bin");
+        try
+        {
+            File.WriteAllBytes(path, Enumerable.Repeat((byte)0x01, 512).ToArray());
+            var loaded = FileLoader.Load(path);
+            Check(loaded.IsBinary, "control-byte data is treated as binary");
+            Check(loaded.Error == null, "control-byte data has no load error");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static void CopyPatchLeftToRight()
+    {
+        var diff = Build(["one", "two", "three"], ["one", "TWO", "three"]);
+        var patch = FilePatch.Build(diff, 0, copyToRight: true, ["one", "TWO", "three"]);
+        Check(patch.SourceLines.SequenceEqual(["two"]), "changed line is copied");
+        Check(patch.TargetStart == 1 && patch.TargetCount == 1, "target range covers the changed line");
+        Check(patch.NewTargetLines.SequenceEqual(["one", "two", "three"]), "target becomes the left text");
+
+        var inserted = Build(["a", "d"], ["a", "b", "c", "d"]);
+        var insertToRight = FilePatch.Build(inserted, 0, copyToRight: true, ["a", "b", "c", "d"]);
+        Check(insertToRight.SourceLines.Count == 0, "left side has no lines to copy for a pure insert");
+        Check(insertToRight.TargetStart == 1 && insertToRight.TargetCount == 2, "insert block is removed from the right");
+        Check(insertToRight.NewTargetLines.SequenceEqual(["a", "d"]), "right side now matches the left");
+
+        var deleted = Build(["a", "b", "c", "d"], ["a", "d"]);
+        var deleteToRight = FilePatch.Build(deleted, 0, copyToRight: true, ["a", "d"]);
+        Check(deleteToRight.SourceLines.SequenceEqual(["b", "c"]), "deleted lines are copied back");
+        Check(deleteToRight.TargetStart == 1 && deleteToRight.TargetCount == 0, "copy inserts instead of replacing");
+        Check(deleteToRight.NewTargetLines.SequenceEqual(["a", "b", "c", "d"]), "right side receives the missing lines");
+    }
+
+    private static void CopyPatchRightToLeft()
+    {
+        var diff = Build(["a", "d"], ["a", "b", "c", "d"]);
+        var patch = FilePatch.Build(diff, 0, copyToRight: false, ["a", "d"]);
+        Check(patch.SourceLines.SequenceEqual(["b", "c"]), "right-only lines are copied");
+        Check(patch.TargetStart == 1 && patch.TargetCount == 0, "lines are inserted into the left side");
+        Check(patch.NewTargetLines.SequenceEqual(["a", "b", "c", "d"]), "left side receives the new lines");
+
+        var deleted = Build(["a", "b", "c", "d"], ["a", "d"]);
+        var deleteToLeft = FilePatch.Build(deleted, 0, copyToRight: false, ["a", "b", "c", "d"]);
+        Check(deleteToLeft.SourceLines.Count == 0, "right side has no lines for the deletion block");
+        Check(deleteToLeft.TargetStart == 1 && deleteToLeft.TargetCount == 2, "left block is removed");
+        Check(deleteToLeft.NewTargetLines.SequenceEqual(["a", "d"]), "left side now matches the right");
+
+        var appended = Build(["a", "b"], ["a", "b", "c"]);
+        var appendToLeft = FilePatch.Build(appended, 0, copyToRight: false, ["a", "b"]);
+        Check(appendToLeft.SourceFirstLine == 3 && appendToLeft.SourceLines.SequenceEqual(["c"]),
+            "trailing insertion is copied from the right");
+        Check(appendToLeft.TargetStart == 2 && appendToLeft.TargetCount == 0,
+            "trailing insertion appends at the end of the left file");
+        Check(appendToLeft.NewTargetLines.SequenceEqual(["a", "b", "c"]),
+            "trailing line is appended");
+    }
+
+    private static void FileSaverKeepsFormat()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "sidecompare-save-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            File.WriteAllText(path, "a\r\nb\r\n", new UTF8Encoding(true));
+            var loaded = FileLoader.Load(path);
+            Check(loaded.Preamble.Length == 3, "utf-8 bom detected");
+            Check(loaded.EndsWithNewline, "trailing newline detected");
+
+            FileSaver.Save(loaded, ["x", "y"]);
+            byte[] bytes = File.ReadAllBytes(path);
+            Check(bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF, "bom is written back");
+
+            var reloaded = FileLoader.Load(path);
+            Check(reloaded.Lines.SequenceEqual(["x", "y"]), "saved lines are reloaded");
+            Check(reloaded.EndsWithNewline, "trailing newline is preserved");
+            Check(reloaded.NewlineName == "CRLF", "crlf is preserved");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
     private static void DirectoryBasic()
     {
         string left = NewTempDir();
@@ -398,8 +600,8 @@ internal static class Program
             WriteFile(right, "b.png", "PNG2", stamp);
             WriteFile(left, "notes.LUA", "x", stamp);
             WriteFile(right, "notes.LUA", "y", stamp);
-            WriteFile(left, "onlyFiltered/.svn-base", "1", stamp);
-            WriteFile(right, "onlyFiltered/.svn-base", "2", stamp);
+            WriteFile(left, "onlyFiltered/asset.bin", "1", stamp);
+            WriteFile(right, "onlyFiltered/asset.bin", "2", stamp);
             WriteFile(left, "src/d.cs", "d", stamp);
             WriteFile(right, "src/d.cs", "d", stamp);
 
@@ -410,6 +612,10 @@ internal static class Program
                 $"only matching extensions are scanned (got {filtered.Stats.LeftFileCount})");
             Check(Find(filtered.Root, "b.png") == null, "non-matching extension is hidden");
             Check(Find(filtered.Root, "onlyFiltered") == null, "folder without matching files is pruned");
+            Check(filtered.Filtered.Count == 0,
+                "file-type filtering does not create directory rows");
+            Check(filtered.Stats.FilteredFileCount == 2,
+                $"non-matching files are counted (got {filtered.Stats.FilteredFileCount})");
             Check(Find(filtered.Root, "notes.LUA")?.Status == ItemStatus.Different,
                 "extension matching is case-insensitive");
             Check(Find(filtered.Root, "src/d.cs")?.Status == ItemStatus.Same, "nested matching file kept");
@@ -445,21 +651,66 @@ internal static class Program
             WriteFile(right, ".hg/store/x.i", "2", stamp);
             WriteFile(left, "Library/PackageCache/p.cs", "1", stamp);
             WriteFile(right, "Library/PackageCache/p.cs", "2", stamp);
+            WriteFile(left, "Temp/UnityShaderCompiler/x.tmp", "1", stamp);
+            WriteFile(right, "Temp/UnityShaderCompiler/x.tmp", "2", stamp);
+            WriteFile(left, "Assets/keep.cs", "1", stamp);
+            WriteFile(right, "Assets/keep.cs", "2", stamp);
+            WriteFile(left, "Assets/Game/temp/keep.cs", "1", stamp);
+            WriteFile(right, "Assets/Game/temp/keep.cs", "2", stamp);
             WriteFile(left, "svn/keep.cs", "1", stamp);
             WriteFile(right, "svn/keep.cs", "2", stamp);
             WriteFile(left, "Libraries/keep.cs", "1", stamp);
             WriteFile(right, "Libraries/keep.cs", "2", stamp);
+            WriteFile(left, "Temporary/keep.cs", "1", stamp);
+            WriteFile(right, "Temporary/keep.cs", "2", stamp);
 
             var result = DirectoryDiff.Compare(left, right, FileFilter.Parse("*"));
             Check(Find(result.Root, ".svn") == null, "svn metadata directory is excluded");
             Check(Find(result.Root, ".git") == null, "git metadata directory is excluded");
             Check(Find(result.Root, ".hg") == null, "hg metadata directory is excluded");
             Check(Find(result.Root, "Library") == null, "unity Library directory is excluded");
-            Check(result.Stats.LeftFileCount == 2, $"only real files are counted (got {result.Stats.LeftFileCount})");
+            Check(Find(result.Root, "Temp") == null, "unity Temp directory is excluded");
+            Check(result.Filtered.Any(item => item.RelativePath == "Temp"
+                    && item.Reason == FilteredReason.UnityCache
+                    && item.OnLeft
+                    && item.OnRight),
+                "excluded Temp directory is recorded for the filtered-items view");
+            Check(result.Filtered.Any(item => item.RelativePath == ".git"
+                    && item.Reason == FilteredReason.VersionControl),
+                "excluded version-control directory is recorded");
+            Check(Find(result.Root, "Assets/Game/temp/keep.cs")?.Status == ItemStatus.Different,
+                "nested temp inside Assets is kept");
+            Check(!result.Filtered.Any(item =>
+                    item.RelativePath.EndsWith("/temp", StringComparison.OrdinalIgnoreCase)),
+                "nested temp is not reported as a filtered directory");
+            Check(result.Stats.LeftFileCount == 5, $"only real files are counted (got {result.Stats.LeftFileCount})");
             Check(Find(result.Root, "svn/keep.cs")?.Status == ItemStatus.Different,
                 "folder named svn without dot is kept");
             Check(Find(result.Root, "Libraries/keep.cs")?.Status == ItemStatus.Different,
                 "folder name with Library prefix is kept");
+            Check(Find(result.Root, "Temporary/keep.cs")?.Status == ItemStatus.Different,
+                "folder name with Temp prefix is kept");
+
+            var anyDepth = new DirectoryExclusionPolicy(
+            [
+                new DirectoryExclusionRule { Name = "temp", Scope = ExclusionScope.AnyDepth }
+            ]);
+            var anyDepthResult = DirectoryDiff.Compare(
+                left, right, FileFilter.Parse("*"), exclusions: anyDepth);
+            Check(Find(anyDepthResult.Root, "Assets/Game/temp") == null,
+                "custom any-depth rule excludes nested temp");
+
+            var noRules = new DirectoryExclusionPolicy(Array.Empty<DirectoryExclusionRule>());
+            var noRulesResult = DirectoryDiff.Compare(
+                left, right, FileFilter.Parse("*"), exclusions: noRules);
+            Check(Find(noRulesResult.Root, "Temp") != null,
+                "deleting all rules keeps excluded directories");
+
+            var restored = new DirectoryExclusionPolicy(null, ["Temp"]);
+            var restoredResult = DirectoryDiff.Compare(
+                left, right, FileFilter.Parse("*"), exclusions: restored);
+            Check(Find(restoredResult.Root, "Temp") != null,
+                "restored path bypasses the exclusion rule");
         }
         finally
         {
@@ -467,43 +718,246 @@ internal static class Program
         }
     }
 
-    private static void CompareTypeCatalogProfiles()
+    private static void DirectoryDotPrefixExclusions()
     {
-        var custom = new List<CompareTypeProfile>
+        string left = NewTempDir();
+        string right = NewTempDir();
+        try
         {
-            new() { Name = "  我的类型  ", Patterns = " *.cs;*.txt " },
-            new() { Name = "我的类型", Patterns = "*.lua" },
-            new() { Name = "  ", Patterns = "*.md" },
-            new() { Name = "空规则", Patterns = "  " },
-            new() { Name = "全部文件", Patterns = "*.png" }
+            var stamp = new DateTime(2025, 7, 7, 7, 7, 7);
+            WriteFile(left, ".github/workflows/ci.yml", "left", stamp);
+            WriteFile(right, ".github/workflows/ci.yml", "right", stamp);
+            WriteFile(left, ".idea/workspace.xml", "left", stamp);
+            WriteFile(right, ".idea/workspace.xml", "right", stamp);
+            WriteFile(left, ".vscode/settings.json", "left", stamp);
+            WriteFile(right, ".vscode/settings.json", "right", stamp);
+            WriteFile(left, ".gitignore", "bin/", stamp);
+            WriteFile(right, ".gitignore", "obj/", stamp);
+            WriteFile(left, "src/App.cs", "same", stamp);
+            WriteFile(right, "src/App.cs", "same", stamp);
+            WriteFile(left, "src/Hidden.cs", "left", stamp);
+            WriteFile(right, "src/Hidden.cs", "right", stamp);
+
+            Check(DirectoryExclusions.CreateDefaultRules()
+                    .Any(rule => rule.Name == DirectoryExclusions.DotPrefixRule),
+                "dot-prefix rule is a default rule");
+            Check(DirectoryExclusions.MatchesName(".*", ".github"),
+                "dot-prefix rule matches hidden directories");
+            Check(DirectoryExclusions.MatchesName(".*", ".gitignore"),
+                "dot-prefix rule matches hidden files");
+            Check(!DirectoryExclusions.MatchesName(".*", "github"),
+                "dot-prefix rule does not match ordinary names");
+            Check(DirectoryExclusions.MatchesName("*.tmp", "build.tmp"),
+                "wildcard rules match suffixes");
+
+            var result = DirectoryDiff.Compare(left, right, FileFilter.Parse("*"));
+            Check(Find(result.Root, ".github") == null, "dot-prefixed directory is excluded");
+            Check(Find(result.Root, ".idea") == null, "idea directory is excluded");
+            Check(Find(result.Root, ".vscode") == null, "vscode directory is excluded");
+            Check(Find(result.Root, ".gitignore") == null, "dot-prefixed file is excluded");
+            Check(Find(result.Root, "src/App.cs")?.Status == ItemStatus.Same,
+                "ordinary files still compare");
+            Check(Find(result.Root, "src/Hidden.cs")?.Status == ItemStatus.Different,
+                "ordinary differences are still reported");
+
+            Check(result.Filtered.Any(item => item.RelativePath == ".github"
+                    && item.Reason == FilteredReason.DotPrefixed
+                    && item.IsDirectory
+                    && item.OnLeft
+                    && item.OnRight),
+                "filtered dot-prefixed directory is recorded with its kind");
+            Check(result.Filtered.Any(item => item.RelativePath == ".gitignore"
+                    && item.Reason == FilteredReason.DotPrefixed
+                    && !item.IsDirectory),
+                "filtered dot-prefixed file is recorded with its kind");
+
+            var noRules = DirectoryDiff.Compare(
+                left,
+                right,
+                FileFilter.Parse("*"),
+                exclusions: new DirectoryExclusionPolicy(Array.Empty<DirectoryExclusionRule>()));
+            Check(Find(noRules.Root, ".github") != null,
+                "removing the dot-prefix rule keeps hidden directories");
+
+            var migrated = DirectoryExclusions.EnsureRule(
+                [new DirectoryExclusionRule { Name = ".git" }],
+                DirectoryExclusions.DotPrefixRule);
+            Check(migrated.Any(rule => rule.Name == DirectoryExclusions.DotPrefixRule),
+                "old settings receive the dot-prefix rule");
+            Check(DirectoryExclusions.EnsureRule(migrated, DirectoryExclusions.DotPrefixRule).Count
+                    == migrated.Count,
+                "dot-prefix migration is idempotent");
+        }
+        finally
+        {
+            Cleanup(left, right);
+        }
+    }
+
+    private static void CompareSpeedModes()
+    {
+        Check(ComparePerformance.MaxDegreeOfParallelism(CompareSpeedMode.Auto, 8) == 1,
+            "auto speed uses a single worker");
+        Check(ComparePerformance.MaxDegreeOfParallelism(CompareSpeedMode.Auto, 1) == 1,
+            "auto speed always uses at least one worker");
+        Check(ComparePerformance.MaxDegreeOfParallelism(CompareSpeedMode.Auto, 64) == 1,
+            "auto speed stays at one worker on large machines");
+        Check(ComparePerformance.MaxDegreeOfParallelism(CompareSpeedMode.Full, 8) == 16,
+            "full speed uses twice the logical core count");
+        Check(ComparePerformance.MaxDegreeOfParallelism(CompareSpeedMode.Full, 1) == 2,
+            "full speed uses at least two workers");
+        Check(ComparePerformance.MaxDegreeOfParallelism(CompareSpeedMode.Full, 64)
+                == ComparePerformance.FullSpeedMaxDegree,
+            "full speed caps workers at the configured maximum");
+        Check(ComparePerformance.BufferSize(CompareSpeedMode.Full)
+                > ComparePerformance.BufferSize(CompareSpeedMode.Auto),
+            "full speed uses a larger read buffer");
+        Check(ComparePerformance.BufferSize(CompareSpeedMode.Auto)
+                == ComparePerformance.AutoBufferSize,
+            "auto speed uses the gentle read buffer");
+        Check(ComparePerformance.AutoBytesPerSecond == 32L * 1024 * 1024,
+            "auto speed limits total read throughput to 32 MB/s");
+        var speed = new CompareSpeedControl(CompareSpeedMode.Auto);
+        Check(speed.Mode == CompareSpeedMode.Auto, "speed control starts in auto mode");
+        speed.Mode = CompareSpeedMode.Full;
+        Check(speed.Mode == CompareSpeedMode.Full, "speed control switches to full mode at runtime");
+        Check(ComparePerformance.CreateThrottle() != null, "auto throttle can be created");
+
+        var gate = new ConcurrencyGate(1);
+        var first = gate.WaitAsync(CancellationToken.None);
+        Check(first.IsCompleted, "gate admits the first worker immediately");
+        var second = gate.WaitAsync(CancellationToken.None);
+        Check(!second.IsCompleted, "gate holds the second worker in auto mode");
+        gate.SetLimit(ComparePerformance.FullSpeedMaxDegree);
+        Check(second.Wait(1000), "raising the gate limit releases waiting workers");
+        gate.Release();
+        gate.Release();
+
+        string left = NewTempDir();
+        string right = NewTempDir();
+        try
+        {
+            var stamp = new DateTime(2025, 7, 7, 7, 7, 7);
+            WriteFile(left, "same.cs", "same", stamp);
+            WriteFile(right, "same.cs", "same", stamp);
+            var result = DirectoryDiff.Compare(
+                left,
+                right,
+                FileFilter.All,
+                speedMode: CompareSpeedMode.Full);
+            Check(result.Stats.SameFiles == 1, "full speed comparison still returns correct results");
+        }
+        finally
+        {
+            Cleanup(left, right);
+        }
+    }
+
+    private static void SuffixListParsing()
+    {
+        var suffixes = FileFilter.ParseSuffixes("*.cs; .lua, tar.gz; *.CS; *.", out bool includesAll);
+        Check(!includesAll, "suffix list does not mean all files");
+        Check(suffixes.SequenceEqual([".cs", ".lua", ".tar.gz"]),
+            $"suffixes are normalized and deduplicated ({string.Join(",", suffixes)})");
+
+        Check(FileFilter.NormalizeSuffix("cs") == ".cs", "bare suffix is accepted");
+        Check(FileFilter.NormalizeSuffix(".cs") == ".cs", "dot suffix is accepted");
+        Check(FileFilter.NormalizeSuffix("*.cs") == ".cs", "star-dot suffix is accepted");
+        Check(FileFilter.NormalizeSuffix("*.tar.gz") == ".tar.gz", "multi-part suffix is accepted");
+        Check(FileFilter.NormalizeSuffix("*.?") == null, "wildcard suffix is rejected");
+        Check(FileFilter.NormalizeSuffix("*") == null, "all-files token is not a suffix");
+
+        _ = FileFilter.ParseSuffixes("*.cs;*", out bool allWhenStarPresent);
+        Check(allWhenStarPresent, "star token means all files");
+        var blankSuffixes = FileFilter.ParseSuffixes("   ", out bool allWhenBlank);
+        Check(blankSuffixes.Count == 0, "blank rules have no explicit suffixes");
+        Check(allWhenBlank, "blank rules include all files");
+
+        Check(FileFilter.FormatSuffixes([".cs", ".tar.gz"]) == "*.cs;*.tar.gz",
+            "suffixes are formatted back into filter rules");
+        Check(FileFilter.Parse("*.tar.gz").Matches("archive.tar.gz"), "multi-part suffix matches");
+        Check(!FileFilter.Parse("*.tar.gz").Matches("archive.gz"), "multi-part suffix does not overmatch");
+        Check(FileFilter.Parse("*.gitignore").Matches(".gitignore"), "dotfile suffix matches");
+    }
+
+    private static void CompareTypeGroups()
+    {
+        var custom = new List<CompareTypeGroup>
+        {
+            new() { Name = "C#", FilterText = "*.cs" },
+            new() { Name = "c#", FilterText = "*.lua" },
+            new() { Name = "全部文件", FilterText = "*.png" },
+            new() { Name = "  ", FilterText = "*.md" },
+            new() { Name = " Web ", FilterText = "*.html; *.css" }
         };
 
         var customList = CompareTypeCatalog.CreateCustomList(custom);
-        Check(customList.Count == 1, $"invalid and duplicate custom types are ignored (got {customList.Count})");
-        Check(customList[0].Name == "我的类型", "custom type name is trimmed");
-        Check(customList[0].Patterns == "*.cs;*.txt", "custom type patterns are trimmed");
+        Check(customList.Count == 2, $"invalid and duplicate groups are ignored (got {customList.Count})");
+        Check(customList[0].Name == "C#", "custom group name is kept");
+        Check(customList[0].FilterText == "*.cs", "custom group filter is kept");
+        Check(customList[1].Name == "Web", "custom group name is trimmed");
+        Check(customList[1].FilterText == "*.html;*.css", "custom group filter is normalized");
 
         var display = CompareTypeCatalog.CreateDisplayList(custom);
-        Check(display.Count == 4, $"two built-ins, one custom and the placeholder are listed (got {display.Count})");
-        Check(display[0].Name == CompareTypeCatalog.AllName, "all-files type comes first");
-        Check(display[1].Name == CompareTypeCatalog.CodeName, "code-and-text type follows");
-        Check(display[2].Name == "我的类型", "custom type is shown after built-ins");
-        Check(display[^1].IsCustomPlaceholder, "custom placeholder is last");
-        Check(CompareTypeCatalog.FindByName(display, "我的类型")?.Patterns == "*.cs;*.txt",
-            "custom type can be found by name");
-        Check(CompareTypeCatalog.FindByPatterns(display, " *.CS;*.TXT ")?.Name == "我的类型",
-            "custom type can be found by patterns ignoring case and spaces");
-        Check(CompareTypeCatalog.FindByName(display, "不存在") == null, "unknown type name has no match");
+        Check(display.Count == 5, $"built-ins, two groups and new-item are listed (got {display.Count})");
+        Check(display[0].Name == CompareTypeCatalog.AllName, "all-files group comes first");
+        Check(display[1].Name == CompareTypeCatalog.CodeName, "code group follows");
+        Check(display[^1].IsCreateNew, "new-type item is last");
+        Check(CompareTypeCatalog.FindByName(display, "C#")?.FilterText == "*.cs",
+            "group can be found by name");
+        Check(CompareTypeCatalog.FindByFilterText(display, " *.HTML; *.CSS ")?.Name == "Web",
+            "group can be found by filter rules ignoring case and spaces");
 
-        Check(CompareTypeCatalog.IsReservedName("全部文件"), "built-in names are reserved");
         Check(CompareTypeCatalog.IsReservedName("代码与文本"), "built-in names are reserved");
-        Check(CompareTypeCatalog.IsReservedName("自定义"), "custom placeholder name is reserved");
-        Check(!CompareTypeCatalog.IsReservedName("我的类型"), "custom name is available");
+        Check(CompareTypeCatalog.IsReservedName(CompareTypeCatalog.NewName), "new-item name is reserved");
+        Check(!CompareTypeCatalog.IsReservedName("C#"), "custom names are available");
+        Check(CompareTypeCatalog.CreateUniqueName(display, "C#") == "C# 2",
+            "duplicate group name gets a suffix");
+        Check(CompareTypeCatalog.NormalizeFilterText("*.cs;*.cs") == "*.cs",
+            "filter rules are normalized");
+        Check(CompareTypeCatalog.NormalizeFilterText("*") == "*", "all-files filter is preserved");
+    }
 
-        var clone = customList[0].Clone();
-        Check(clone.Name == customList[0].Name && clone.Patterns == customList[0].Patterns,
-            "clone keeps name and patterns");
-        Check(!ReferenceEquals(clone, customList[0]), "clone is a separate instance");
+    private static void DirectoryHistory()
+    {
+        var history = PathHistory.Create(
+            ["D:\\work\\a\\", "d:\\WORK\\A", "", "E:\\b"],
+            "D:\\work\\c\\");
+        Check(history.SequenceEqual(["D:\\work\\c", "E:\\b", "d:\\WORK\\A"]),
+            $"history is normalized, deduplicated and newest-first ({string.Join(" | ", history)})");
+
+        PathHistory.Add(history, "E:\\b");
+        Check(history[0] == "E:\\b", "reused path moves to the front");
+        Check(history.Count == 3, "reused path is not duplicated");
+
+        PathHistory.Add(history, "   ");
+        Check(history.Count == 3, "blank path is ignored");
+        Check(PathHistory.Normalize("C:\\") == "C:\\", "drive root keeps its separator");
+        Check(PathHistory.Normalize(null) == null, "null path is ignored");
+
+        for (int i = 0; i < 20; i++)
+        {
+            PathHistory.Add(history, $"F:\\dir{i}");
+        }
+
+        Check(history.Count == PathHistory.Limit, $"history is capped at {PathHistory.Limit}");
+        Check(history[0] == "F:\\dir19", "newest path stays at the front");
+    }
+
+    private static void HexColors()
+    {
+        Check(HexColor.TryParse("#FDECEE", out byte red, out byte green, out byte blue),
+            "six-digit color parses");
+        Check(red == 0xFD && green == 0xEC && blue == 0xEE, "color channels are read correctly");
+
+        Check(HexColor.TryParse("fdecee", out _, out _, out _), "color without hash parses");
+        Check(HexColor.TryParse("#fff", out red, out green, out blue), "short color parses");
+        Check(red == 0xFF && green == 0xFF && blue == 0xFF, "short color is expanded");
+        Check(!HexColor.TryParse("#GGGGGG", out _, out _, out _), "invalid hex is rejected");
+        Check(!HexColor.TryParse("", out _, out _, out _), "blank color is rejected");
+        Check(HexColor.Format(0x25, 0x63, 0xEB) == "#2563EB", "color formats as uppercase hex");
+        Check(HexColor.Normalize(" #fff ", "#000000") == "#FFFFFF", "color is normalized");
+        Check(HexColor.Normalize("not-a-color", "#123456") == "#123456", "invalid color falls back");
     }
 
     private static DirItem? Find(DirItem root, string relativePath)

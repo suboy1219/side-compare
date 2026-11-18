@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Windows.Media;
-using SideCompare.Diff;
 
 namespace SideCompare.ViewModels;
 
@@ -17,12 +16,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _rightNotice = "把文件拖到这里，或点击「打开右侧」";
     private bool _showLeftNotice = true;
     private bool _showRightNotice = true;
-    private IReadOnlyList<DiffRow> _rows = Array.Empty<DiffRow>();
+    private IReadOnlyList<object> _rows = Array.Empty<object>();
     private double _contentWidth = 640;
     private string _statusText = "选择两个文件后开始对比";
     private string _hunkText = string.Empty;
     private Brush _statusColor = new SolidColorBrush(Color.FromRgb(0x8A, 0x91, 0x99));
     private bool _isBusy;
+    private bool _hasDiff;
+    private bool _isHexMode;
     private bool _ignoreWhitespace;
     private bool _ignoreCase;
 
@@ -88,7 +89,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         set => Set(ref _showRightNotice, value);
     }
 
-    public IReadOnlyList<DiffRow> Rows
+    public IReadOnlyList<object> Rows
     {
         get => _rows;
         set => Set(ref _rows, value);
@@ -121,8 +122,43 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsBusy
     {
         get => _isBusy;
-        set => Set(ref _isBusy, value);
+        set
+        {
+            if (Set(ref _isBusy, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCopy)));
+            }
+        }
     }
+
+    public bool HasDiff
+    {
+        get => _hasDiff;
+        set
+        {
+            if (Set(ref _hasDiff, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCopy)));
+            }
+        }
+    }
+
+    public bool IsHexMode
+    {
+        get => _isHexMode;
+        set
+        {
+            if (Set(ref _isHexMode, value))
+            {
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsTextMode)));
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CanCopy)));
+            }
+        }
+    }
+
+    public bool IsTextMode => !_isHexMode;
+
+    public bool CanCopy => _hasDiff && !_isBusy && !_isHexMode;
 
     public bool IgnoreWhitespace
     {
@@ -136,14 +172,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
         set => Set(ref _ignoreCase, value);
     }
 
-    private void Set<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
+    private bool Set<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {
         if (EqualityComparer<T>.Default.Equals(field, value))
         {
-            return;
+            return false;
         }
 
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
+        return true;
     }
 }
