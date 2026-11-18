@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>DiffTests</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\..\src\SideCompare\Diff\*.cs" LinkBase="Diff"/>
+    <Compile Include="..\..\src\SideCompare\Directories\DirectoryDiff.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\DirectoryExclusions.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\FileFilter.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\CompareTypeProfile.cs" LinkBase="Directories"/>
+    <Compile Include="..\..\src\SideCompare\Directories\CompareTypeCatalog.cs" LinkBase="Directories"/>
+  </ItemGroup>
+
+</Project>

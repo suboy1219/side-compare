@@ -1,0 +1,1 @@
+public sealed class Customer`n{`n    public Guid Id { get; init; }`n    public string Name { get; init; } = "";`n    public string Email { get; init; } = "";`n}`n

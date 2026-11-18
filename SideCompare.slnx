@@ -1,0 +1,8 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/SideCompare/SideCompare.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DiffTests/DiffTests.csproj" />
+  </Folder>
+</Solution>
