@@ -1,5 +1,7 @@
 # SideCompare
 
+官网: [https://suboy1219.github.io/suboy](https://suboy1219.github.io/suboy)
+
 简体中文 | [English](README.en.md)
 
 Windows 下的双栏目录对比工具，交互参考 Beyond Compare 的「文件夹比较」视图：左边一个目录，右边一个目录，递归扫描后逐行对齐展示，先专注把「比较」做快、做准。

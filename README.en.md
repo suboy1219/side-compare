@@ -1,5 +1,7 @@
 # SideCompare
 
+官网: [https://suboy1219.github.io/suboy](https://suboy1219.github.io/suboy)
+
 [简体中文](README.md) | English
 
 A two-pane folder comparison tool for Windows, with an interaction model inspired by Beyond Compare's Folder Compare view: pick a folder on the left and one on the right, scan them recursively, and show the results aligned row by row. The focus is on making comparison fast and accurate.
