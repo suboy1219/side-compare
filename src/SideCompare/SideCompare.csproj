@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>SideCompare</AssemblyName>
     <RootNamespace>SideCompare</RootNamespace>
-    <Version>0.1.2</Version>
+    <Version>0.1.3</Version>
     <AssemblyTitle>SideCompare 文件对比</AssemblyTitle>
     <Product>SideCompare</Product>
     <ApplicationIcon>app.ico</ApplicationIcon>
