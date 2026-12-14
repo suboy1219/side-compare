@@ -1,6 +1,6 @@
 # SideCompare
 
-官网: [https://suboy1219.github.io/suboy](https://suboy1219.github.io/suboy)
+**Project website:** [English](https://suboy1219.github.io/suboy/en/tools/side-compare/) · [简体中文](https://suboy1219.github.io/suboy/tools/side-compare/)
 
 [简体中文](README.md) | English
 
