@@ -2,7 +2,8 @@
 
 **SideCompare is a native Windows folder and file comparison tool with recursive directory scanning, byte-by-byte comparison, side-by-side text diff and binary hex diff.**
 
-官网: [https://suboy1219.github.io/suboy](https://suboy1219.github.io/suboy)
+**项目介绍 / Project website:** [简体中文](https://suboy1219.github.io/suboy/tools/side-compare/) · [English](https://suboy1219.github.io/suboy/en/tools/side-compare/)
+
 
 简体中文 | [English](README.en.md)
 
