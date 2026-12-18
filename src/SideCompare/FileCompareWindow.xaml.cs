@@ -17,13 +17,6 @@ namespace SideCompare;
 
 public partial class FileCompareWindow : Window
 {
-    private static readonly Brush SuccessBrush = CreateBrush(0x1F, 0x9D, 0x55);
-    private static readonly Brush WarningBrush = CreateBrush(0xB4, 0x7A, 0x00);
-    private static readonly Brush ErrorBrush = CreateBrush(0xD1, 0x3B, 0x44);
-    private static readonly Brush NeutralBrush = CreateBrush(0x6B, 0x72, 0x80);
-    private static readonly Brush ChangedMarkerBrush = CreateBrush(0xD9, 0xA4, 0x00);
-    private static readonly Brush RemovedMarkerBrush = CreateBrush(0xD9, 0x3F, 0x4A);
-    private static readonly Brush AddedMarkerBrush = CreateBrush(0x2E, 0x9E, 0x5B);
     private const double DiffRowHeight = 20;
 
     private readonly MainViewModel _vm = new();
@@ -37,6 +30,7 @@ public partial class FileCompareWindow : Window
     private bool _syncingScroll;
     private bool _syncingSelection;
     private bool _resetPending;
+    private StatusTone _statusTone = StatusTone.Neutral;
 
     public FileCompareWindow()
         : this(null, null)
@@ -46,6 +40,9 @@ public partial class FileCompareWindow : Window
     public FileCompareWindow(string? leftPath, string? rightPath)
     {
         InitializeComponent();
+        ColorTheme.AttachWindow(this);
+        ColorTheme.ThemeChanged += OnThemeChanged;
+        SyncThemeButtons();
         DataContext = _vm;
 
         if (!string.IsNullOrEmpty(leftPath))
@@ -69,7 +66,7 @@ public partial class FileCompareWindow : Window
         }
         else
         {
-            SetStatus("选择两个文件后开始对比", NeutralBrush);
+            SetStatus("选择两个文件后开始对比", StatusTone.Neutral);
         }
     }
 
@@ -98,7 +95,7 @@ public partial class FileCompareWindow : Window
         string right = _vm.RightPath.Trim();
         if (left.Length == 0 || right.Length == 0)
         {
-            SetStatus("请先选择左右两个文件", NeutralBrush);
+            SetStatus("请先选择左右两个文件", StatusTone.Neutral);
             return;
         }
 
@@ -133,7 +130,7 @@ public partial class FileCompareWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus("对比失败：" + ex.Message, ErrorBrush);
+            SetStatus("对比失败：" + ex.Message, StatusTone.Error);
         }
         finally
         {
@@ -183,7 +180,7 @@ public partial class FileCompareWindow : Window
 
         if (outcome.Error != null)
         {
-            SetStatus("无法比较：" + outcome.Error, ErrorBrush);
+            SetStatus("无法比较：" + outcome.Error, StatusTone.Error);
             _vm.HunkText = string.Empty;
         }
         else if (_hexDiff != null)
@@ -192,18 +189,18 @@ public partial class FileCompareWindow : Window
         }
         else if (outcome.Diff == null)
         {
-            SetStatus("没有可显示的内容", NeutralBrush);
+            SetStatus("没有可显示的内容", StatusTone.Neutral);
             _vm.HunkText = string.Empty;
         }
         else if (outcome.Diff.HunkCount == 0)
         {
-            SetStatus(outcome.Note ?? "两个文件内容完全一致", SuccessBrush);
+            SetStatus(outcome.Note ?? "两个文件内容完全一致", StatusTone.Success);
             _vm.HunkText = string.Empty;
         }
         else
         {
             string simplified = outcome.Diff.Simplified ? " · 差异极大，部分区域已简化显示" : string.Empty;
-            SetStatus($"{outcome.Diff.HunkCount} 处差异 · {outcome.Diff.ChangedLineCount} 行不同{simplified}", WarningBrush);
+            SetStatus($"{outcome.Diff.HunkCount} 处差异 · {outcome.Diff.ChangedLineCount} 行不同{simplified}", StatusTone.Warning);
             _vm.HunkText = $"0 / {outcome.Diff.HunkCount}";
         }
 
@@ -220,14 +217,14 @@ public partial class FileCompareWindow : Window
             string unchangedPreview = hex.Truncated
                 ? $" · Hex 预览 {FormatOffset(hex.PreviewStart)}–{FormatOffset(Math.Max(hex.LeftPreviewEnd, hex.RightPreviewEnd))}"
                 : string.Empty;
-            SetStatus($"两个文件内容完全一致{unchangedPreview}", SuccessBrush);
+            SetStatus($"两个文件内容完全一致{unchangedPreview}", StatusTone.Success);
             _vm.HunkText = string.Empty;
             return;
         }
 
         if (hex.HunkCount == 0)
         {
-            SetStatus("文件内容不同，但差异不在预览范围内", WarningBrush);
+            SetStatus("文件内容不同，但差异不在预览范围内", StatusTone.Warning);
             _vm.HunkText = string.Empty;
             return;
         }
@@ -238,7 +235,7 @@ public partial class FileCompareWindow : Window
             : string.Empty;
         SetStatus(
             $"{hex.HunkCount} 处差异 · {hex.DifferentByteCount:N0} 个字节不同{simplified}{preview}",
-            WarningBrush);
+            StatusTone.Warning);
         _vm.HunkText = $"0 / {hex.HunkCount}";
     }
 
@@ -428,7 +425,7 @@ public partial class FileCompareWindow : Window
         return hasLeftOnly ? RowKind.LeftOnly : RowKind.RightOnly;
     }
 
-    private Brush MarkerBrushFor(RowKind kind)
+    private static Brush MarkerBrushFor(RowKind kind)
     {
         string key = kind switch
         {
@@ -437,13 +434,7 @@ public partial class FileCompareWindow : Window
             _ => "AddedAccentBrush"
         };
 
-        Brush? brush = TryFindResource(key) as Brush;
-        return brush ?? kind switch
-        {
-            RowKind.Changed => ChangedMarkerBrush,
-            RowKind.LeftOnly => RemovedMarkerBrush,
-            _ => AddedMarkerBrush
-        };
+        return ColorTheme.GetBrush(key);
     }
 
     private static void AddMarker(Canvas canvas, double top, double height, Brush brush)
@@ -489,10 +480,39 @@ public partial class FileCompareWindow : Window
         return Math.Clamp(width, 420, 9000);
     }
 
-    private void SetStatus(string text, Brush brush)
+    private void SetStatus(string text, StatusTone tone)
     {
+        _statusTone = tone;
         _vm.StatusText = text;
-        _vm.StatusColor = brush;
+        _vm.StatusColor = ColorTheme.GetStatusBrush(tone);
+    }
+
+    private void Theme_Changed(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton button || button.IsChecked != true)
+        {
+            return;
+        }
+
+        AppTheme theme = ReferenceEquals(button, DarkThemeButton) ? AppTheme.Dark : AppTheme.Light;
+        if (ColorTheme.CurrentTheme != theme)
+        {
+            ColorTheme.SetTheme(theme);
+            ColorTheme.Persist();
+        }
+    }
+
+    private void OnThemeChanged()
+    {
+        SyncThemeButtons();
+        _vm.StatusColor = ColorTheme.GetStatusBrush(_statusTone);
+        BuildDiffMarkers();
+    }
+
+    private void SyncThemeButtons()
+    {
+        LightThemeButton.IsChecked = ColorTheme.CurrentTheme == AppTheme.Light;
+        DarkThemeButton.IsChecked = ColorTheme.CurrentTheme == AppTheme.Dark;
     }
 
     private async void BrowseLeft_Click(object sender, RoutedEventArgs e)
@@ -582,20 +602,20 @@ public partial class FileCompareWindow : Window
 
         if (_vm.IsHexMode)
         {
-            SetStatus("十六进制视图为只读，不支持复制差异", NeutralBrush);
+            SetStatus("十六进制视图为只读，不支持复制差异", StatusTone.Neutral);
             return;
         }
 
         if (_diff == null || _currentHunk < 0 || _currentHunk >= _diff.HunkStarts.Count)
         {
-            SetStatus("请先定位到一处差异再复制", NeutralBrush);
+            SetStatus("请先定位到一处差异再复制", StatusTone.Neutral);
             return;
         }
 
         FileContent? targetFile = toRight ? _rightFile : _leftFile;
         if (targetFile == null || targetFile.Error != null)
         {
-            SetStatus("目标文件内容未加载，无法复制", ErrorBrush);
+            SetStatus("目标文件内容未加载，无法复制", StatusTone.Error);
             return;
         }
 
@@ -607,7 +627,7 @@ public partial class FileCompareWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus("无法复制：" + ex.Message, ErrorBrush);
+            SetStatus("无法复制：" + ex.Message, StatusTone.Error);
             return;
         }
 
@@ -631,7 +651,7 @@ public partial class FileCompareWindow : Window
             || targetInfo.Length != targetFile.SizeBytes
             || targetInfo.LastWriteTimeUtc != targetFile.LastWriteTimeUtc)
         {
-            SetStatus("目标文件已被其他程序修改，请重新比较后再复制", WarningBrush);
+            SetStatus("目标文件已被其他程序修改，请重新比较后再复制", StatusTone.Warning);
             return;
         }
 
@@ -641,7 +661,7 @@ public partial class FileCompareWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus("复制失败：" + ex.Message, ErrorBrush);
+            SetStatus("复制失败：" + ex.Message, StatusTone.Error);
             return;
         }
 
@@ -653,7 +673,7 @@ public partial class FileCompareWindow : Window
                 _diff.HunkCount > 0
                     ? $"已同步当前差异到{targetLabel}侧 · 剩余 {_diff.HunkCount} 处差异"
                     : $"已同步当前差异到{targetLabel}侧 · 两个文件内容一致",
-                SuccessBrush);
+                StatusTone.Success);
         }
     }
 
@@ -1057,7 +1077,7 @@ public partial class FileCompareWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus("无法打开系统右键菜单：" + ex.Message, ErrorBrush);
+            SetStatus("无法打开系统右键菜单：" + ex.Message, StatusTone.Error);
             e.Handled = true;
         }
     }
@@ -1160,12 +1180,6 @@ public partial class FileCompareWindow : Window
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         _cts?.Cancel();
-    }
-
-    private static Brush CreateBrush(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
+        ColorTheme.ThemeChanged -= OnThemeChanged;
     }
 }

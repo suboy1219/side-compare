@@ -5,7 +5,8 @@
         Icon="pack://application:,,,/SideCompare;component/app.ico"
         Width="900" Height="620" MinWidth="720" MinHeight="460"
         WindowStartupLocation="CenterOwner"
-        Background="{StaticResource AppBgBrush}"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource InkBrush}"
         FontFamily="Microsoft YaHei UI" FontSize="13"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -17,7 +18,7 @@
             <Setter Property="Padding" Value="4,0"/>
             <Setter Property="Margin" Value="0,0,2,0"/>
             <Setter Property="FontSize" Value="11.5"/>
-            <Setter Property="Foreground" Value="{StaticResource MutedBrush}"/>
+            <Setter Property="Foreground" Value="{DynamicResource MutedBrush}"/>
             <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Template">
                 <Setter.Value>
@@ -29,10 +30,10 @@
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#F0F3F8"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}"/>
                             </Trigger>
                             <Trigger Property="IsPressed" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#E3E9F3"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowPressedBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -48,15 +49,15 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="ListBoxItem">
                         <Border x:Name="Bd" Background="Transparent"
-                                BorderBrush="#EEF0F3" BorderThickness="0,0,0,1">
+                                BorderBrush="{DynamicResource RowBorderBrush}" BorderThickness="0,0,0,1">
                             <ContentPresenter/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#F7F8FA"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowHoverBrush}"/>
                             </Trigger>
                             <Trigger Property="IsSelected" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#E8F0FE"/>
+                                <Setter TargetName="Bd" Property="Background" Value="{DynamicResource RowSelectedBrush}"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
@@ -72,20 +73,20 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="0" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,0,0,1" Padding="18,14">
             <StackPanel>
                 <TextBlock Text="已过滤的项目" FontSize="14.5" FontWeight="SemiBold"/>
-                <TextBlock x:Name="SummaryText" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                <TextBlock x:Name="SummaryText" FontSize="12" Foreground="{DynamicResource MutedBrush}"
                            Margin="0,6,0,0" TextWrapping="Wrap"/>
-                <TextBlock FontSize="12" Foreground="{StaticResource FaintBrush}" Margin="0,4,0,0"
+                <TextBlock FontSize="12" Foreground="{DynamicResource FaintBrush}" Margin="0,4,0,0"
                            TextWrapping="Wrap"
                            Text="这里只列出被排除的文件和目录；类型不匹配的文件只统计数量，不逐条展示。调整「比对类型」或将缓存目录本身作为根目录，可让部分内容重新参与对比。"/>
             </StackPanel>
         </Border>
 
         <Grid Grid.Row="1" Margin="18,12">
-            <Border Background="White" BorderBrush="{StaticResource LineBrush}" BorderThickness="1"
+            <Border Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}" BorderThickness="1"
                     CornerRadius="8">
                 <Grid>
                     <Grid.RowDefinitions>
@@ -93,7 +94,7 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <Border Background="#FBFBFD" BorderBrush="{StaticResource LineBrush}"
+                    <Border Background="{DynamicResource SubPaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                             BorderThickness="0,0,0,1" CornerRadius="8,8,0,0">
                         <Grid Margin="0">
                             <Grid.ColumnDefinitions>
@@ -103,22 +104,22 @@
                                 <ColumnDefinition Width="170"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Grid.Column="0" Text="相对路径" FontSize="11.5"
-                                       Foreground="{StaticResource FaintBrush}"
+                                       Foreground="{DynamicResource FaintBrush}"
                                        VerticalAlignment="Center" Margin="14,0,8,0"/>
                             <TextBlock Grid.Column="1" Text="位置" FontSize="11.5"
-                                       Foreground="{StaticResource FaintBrush}"
+                                       Foreground="{DynamicResource FaintBrush}"
                                        VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="2" Text="过滤原因" FontSize="11.5"
-                                       Foreground="{StaticResource FaintBrush}"
+                                       Foreground="{DynamicResource FaintBrush}"
                                        VerticalAlignment="Center"/>
                             <TextBlock Grid.Column="3" Text="操作" FontSize="11.5"
-                                       Foreground="{StaticResource FaintBrush}"
+                                       Foreground="{DynamicResource FaintBrush}"
                                        VerticalAlignment="Center" Margin="0,0,14,0"/>
                         </Grid>
                     </Border>
 
                     <ListBox x:Name="ItemsList" Grid.Row="1"
-                             BorderThickness="0" Background="White"
+                             BorderThickness="0" Background="{DynamicResource PaneBgBrush}"
                              ItemContainerStyle="{StaticResource FilteredRowStyle}"
                              SelectionChanged="ItemsList_SelectionChanged"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
@@ -140,10 +141,10 @@
                                                TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding RelativePath}"/>
                                     <TextBlock Grid.Column="1" Text="{Binding LocationText}"
-                                               FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="12" Foreground="{DynamicResource MutedBrush}"
                                                VerticalAlignment="Center"/>
                                     <TextBlock Grid.Column="2" Text="{Binding ReasonText}"
-                                               FontSize="12" Foreground="{StaticResource MutedBrush}"
+                                               FontSize="12" Foreground="{DynamicResource MutedBrush}"
                                                VerticalAlignment="Center"
                                                TextTrimming="CharacterEllipsis"
                                                ToolTip="{Binding ReasonText}"/>
@@ -151,7 +152,7 @@
                                                 VerticalAlignment="Center" Margin="0,0,10,0">
                                         <Button Content="恢复" Tag="{Binding}"
                                                 Style="{StaticResource RowActionButton}"
-                                                Foreground="{StaticResource AccentBrush}"
+                                                Foreground="{DynamicResource AccentBrush}"
                                                 Click="RestoreRow_Click"
                                                 ToolTip="该项目不再被过滤，重新参与对比"/>
                                         <Button Content="编辑规则" Tag="{Binding}"
@@ -160,7 +161,7 @@
                                                 ToolTip="打开规则编辑窗口并定位到对应规则"/>
                                         <Button Content="删除规则" Tag="{Binding}"
                                                 Style="{StaticResource RowActionButton}"
-                                                Foreground="{StaticResource DangerBrush}"
+                                                Foreground="{DynamicResource DangerBrush}"
                                                 Click="DeleteRuleRow_Click"
                                                 ToolTip="删除对应规则，所有匹配项都会重新参与对比"/>
                                     </StackPanel>
@@ -170,14 +171,14 @@
                     </ListBox>
 
                     <TextBlock x:Name="EmptyText" Grid.Row="1" Text="没有被排除的文件或目录"
-                               FontSize="12.5" Foreground="{StaticResource FaintBrush}"
+                               FontSize="12.5" Foreground="{DynamicResource FaintBrush}"
                                HorizontalAlignment="Center" VerticalAlignment="Center"
                                Visibility="Collapsed"/>
                 </Grid>
             </Border>
         </Grid>
 
-        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="2" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,1,0,0" Padding="18,10">
             <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -187,7 +188,7 @@
                             Click="ClearRestored_Click"
                             ToolTip="清除当前左右目录对的全部恢复项并重新对比"/>
                     <TextBlock Text="文件/目录排除规则按名称匹配，支持 * 和 ? 通配符，不区分大小写。"
-                               FontSize="11.5" Foreground="{StaticResource FaintBrush}"
+                               FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
                                VerticalAlignment="Center"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">

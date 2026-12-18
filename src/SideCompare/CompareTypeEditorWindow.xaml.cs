@@ -21,6 +21,7 @@ public partial class CompareTypeEditorWindow : Window
         IEnumerable<string> reservedNames)
     {
         InitializeComponent();
+        ColorTheme.AttachWindow(this);
 
         _originalName = suggestedName;
         _reservedNames = new HashSet<string>(reservedNames, StringComparer.OrdinalIgnoreCase);

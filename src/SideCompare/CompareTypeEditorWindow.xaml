@@ -5,7 +5,8 @@
         Icon="pack://application:,,,/SideCompare;component/app.ico"
         Width="600" Height="620" MinWidth="520" MinHeight="500"
         WindowStartupLocation="CenterOwner"
-        Background="{StaticResource AppBgBrush}"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource InkBrush}"
         FontFamily="Microsoft YaHei UI" FontSize="13"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -17,12 +18,12 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="0" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,0,0,1" Padding="18,14">
             <StackPanel>
                 <TextBlock x:Name="TitleText" Text="编辑比对类型"
                            FontSize="14.5" FontWeight="SemiBold"/>
-                <TextBlock FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                <TextBlock FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
                            Margin="0,6,0,0"
                            Text="给这个分组起个名字，并选择要参与比对的后缀。例如名称填 C#，后缀添加 cs。"/>
             </StackPanel>
@@ -38,9 +39,9 @@
             </Grid.RowDefinitions>
 
             <StackPanel>
-                <TextBlock Text="类型名称" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                <TextBlock Text="类型名称" FontSize="12" Foreground="{DynamicResource MutedBrush}"
                            Margin="0,0,0,6"/>
-                <Border Background="White" BorderBrush="#E3E6EB" BorderThickness="1"
+                <Border Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1"
                         CornerRadius="6" Height="32">
                     <TextBox x:Name="NameBox" Style="{StaticResource PathBox}" Padding="10,0"
                              MaxLength="40"/>
@@ -48,15 +49,15 @@
             </StackPanel>
 
             <Grid Grid.Row="1" Margin="0,14,0,0">
-                <TextBlock Text="后缀列表" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                <TextBlock Text="后缀列表" FontSize="12" Foreground="{DynamicResource MutedBrush}"
                            VerticalAlignment="Center"/>
                 <TextBlock x:Name="CountText" HorizontalAlignment="Right" FontSize="12"
-                           Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"/>
+                           Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"/>
             </Grid>
 
-            <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource LineBrush}"
+            <Border Grid.Row="2" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                     BorderThickness="1" CornerRadius="6" Margin="0,6,0,0">
-                <ListBox x:Name="SuffixList" BorderThickness="0" Background="White"
+                <ListBox x:Name="SuffixList" BorderThickness="0" Background="{DynamicResource PaneBgBrush}"
                          SelectionMode="Extended"
                          ScrollViewer.HorizontalScrollBarVisibility="Disabled"
                          KeyDown="SuffixList_KeyDown">
@@ -77,7 +78,7 @@
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
                 </Grid.ColumnDefinitions>
-                <Border Background="White" BorderBrush="#E3E6EB" BorderThickness="1"
+                <Border Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1"
                         CornerRadius="6" Height="32">
                     <TextBox x:Name="InputBox" Style="{StaticResource PathBox}" Padding="10,0"
                              KeyDown="InputBox_KeyDown"
@@ -90,11 +91,11 @@
             </Grid>
 
             <TextBlock x:Name="ErrorText" Grid.Row="4" Margin="0,7,0,0" FontSize="12"
-                       Foreground="{StaticResource DangerBrush}"
+                       Foreground="{DynamicResource DangerBrush}"
                        Visibility="Collapsed" TextWrapping="Wrap"/>
         </Grid>
 
-        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="2" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,1,0,0" Padding="18,10">
             <Grid>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -102,7 +103,7 @@
                               VerticalAlignment="Center"
                               Checked="AllFiles_Changed" Unchecked="AllFiles_Changed"/>
                     <Button x:Name="DeleteTypeButton" Content="删除类型" Style="{StaticResource ToolButton}"
-                            Margin="18,0,0,0" Foreground="{StaticResource DangerBrush}"
+                            Margin="18,0,0,0" Foreground="{DynamicResource DangerBrush}"
                             Visibility="Collapsed" Click="Delete_Click"/>
                 </StackPanel>
 

@@ -15,14 +15,9 @@ namespace SideCompare;
 
 public partial class MainWindow : Window
 {
-    private static readonly Brush SuccessBrush = CreateBrush(0x1F, 0x9D, 0x55);
-    private static readonly Brush WarningBrush = CreateBrush(0xB4, 0x7A, 0x00);
-    private static readonly Brush ErrorBrush = CreateBrush(0xD1, 0x3B, 0x44);
-    private static readonly Brush NeutralBrush = CreateBrush(0x6B, 0x72, 0x80);
-
     private readonly DirectoryViewModel _vm = new();
     private readonly AppSettings _settings;
-    private ColorScheme _colorScheme = new();
+    private StatusTone _statusTone = StatusTone.Neutral;
     private readonly HashSet<string> _expanded = new(StringComparer.OrdinalIgnoreCase);
     private DirectoryDiffResult? _result;
     private CancellationTokenSource? _cts;
@@ -46,9 +41,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         _settings = AppSettings.Load();
-        _colorScheme = ColorTheme.Normalize(_settings.Colors);
-        ColorTheme.Apply(_colorScheme);
         InitializeComponent();
+        ColorTheme.AttachWindow(this);
+        ColorTheme.ThemeChanged += OnThemeChanged;
+        SyncThemeButtons();
         DataContext = _vm;
 
         _vm.OnlyDifferences = _settings.OnlyDifferences;
@@ -104,7 +100,7 @@ public partial class MainWindow : Window
 
     private void SetIdleState()
     {
-        SetStatus("选择左右两个目录，然后点击「对比分析」", NeutralBrush);
+        SetStatus("选择左右两个目录，然后点击「对比分析」", StatusTone.Neutral);
         _vm.DetailText = string.Empty;
         ResetCompareProgress();
         _vm.ShowEmptyNotice = true;
@@ -129,7 +125,7 @@ public partial class MainWindow : Window
         ResetCompareProgress();
         _vm.ShowEmptyNotice = true;
         _vm.EmptyNotice = notice;
-        SetStatus("点击「对比分析」开始", NeutralBrush);
+        SetStatus("点击「对比分析」开始", StatusTone.Neutral);
     }
 
     private async Task CompareAsync()
@@ -148,20 +144,20 @@ public partial class MainWindow : Window
 
         if (left.Length == 0 || right.Length == 0)
         {
-            SetStatus("请先选择左右两个目录", NeutralBrush);
+            SetStatus("请先选择左右两个目录", StatusTone.Neutral);
             return;
         }
 
         if (!Directory.Exists(left))
         {
-            SetStatus("左侧目录不存在：" + left, ErrorBrush);
+            SetStatus("左侧目录不存在：" + left, StatusTone.Error);
             ShowErrorNotice("左侧目录不存在");
             return;
         }
 
         if (!Directory.Exists(right))
         {
-            SetStatus("右侧目录不存在：" + right, ErrorBrush);
+            SetStatus("右侧目录不存在：" + right, StatusTone.Error);
             ShowErrorNotice("右侧目录不存在");
             return;
         }
@@ -194,7 +190,7 @@ public partial class MainWindow : Window
         ResetCompareProgress();
         _vm.ShowEmptyNotice = false;
         _vm.DetailText = string.Empty;
-        SetStatus("正在扫描目录…", NeutralBrush);
+        SetStatus("正在扫描目录…", StatusTone.Neutral);
 
         try
         {
@@ -220,7 +216,7 @@ public partial class MainWindow : Window
 
                 if (!string.Equals(_vm.StatusText, p.Stage, StringComparison.Ordinal))
                 {
-                    SetStatus(p.Stage, NeutralBrush);
+                    SetStatus(p.Stage, StatusTone.Neutral);
                 }
             });
 
@@ -255,7 +251,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus("对比失败：" + ex.Message, ErrorBrush);
+            SetStatus("对比失败：" + ex.Message, StatusTone.Error);
             ShowErrorNotice(ex.Message);
         }
         finally
@@ -297,19 +293,19 @@ public partial class MainWindow : Window
         if (stats.LeftFileCount + stats.RightFileCount == 0
             && !FileFilter.Parse(_vm.FilterText).IncludesAll)
         {
-            SetStatus("当前比对类型下没有文件", WarningBrush);
+            SetStatus("当前比对类型下没有文件", StatusTone.Warning);
         }
         else if (stats.ChangedFiles == 0 && stats.ScanErrors == 0)
         {
-            SetStatus("两个目录内容一致", SuccessBrush);
+            SetStatus("两个目录内容一致", StatusTone.Success);
         }
         else if (stats.ChangedFiles == 0)
         {
-            SetStatus($"{stats.ScanErrors:N0} 个目录无法读取，结果不完整", WarningBrush);
+            SetStatus($"{stats.ScanErrors:N0} 个目录无法读取，结果不完整", StatusTone.Warning);
         }
         else
         {
-            SetStatus($"{stats.ChangedFiles:N0} 个文件存在差异", WarningBrush);
+            SetStatus($"{stats.ChangedFiles:N0} 个文件存在差异", StatusTone.Warning);
         }
 
         string detail = $"左独有 {stats.LeftOnlyFiles:N0} · 右独有 {stats.RightOnlyFiles:N0} · "
@@ -433,10 +429,11 @@ public partial class MainWindow : Window
         _vm.EmptyNotice = message;
     }
 
-    private void SetStatus(string text, Brush brush)
+    private void SetStatus(string text, StatusTone tone)
     {
+        _statusTone = tone;
         _vm.StatusText = text;
-        _vm.StatusColor = brush;
+        _vm.StatusColor = ColorTheme.GetStatusBrush(tone);
     }
 
     private void ResetCompareProgress()
@@ -668,7 +665,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            SetStatus("无法打开系统右键菜单：" + ex.Message, ErrorBrush);
+            SetStatus("无法打开系统右键菜单：" + ex.Message, StatusTone.Error);
             e.Handled = true;
         }
     }
@@ -743,7 +740,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        SetStatus("该文件只存在于一侧，无法做内容对比", NeutralBrush);
+        SetStatus("该文件只存在于一侧，无法做内容对比", StatusTone.Neutral);
     }
 
     private void ToggleExpanded(DirItem item)
@@ -970,7 +967,7 @@ public partial class MainWindow : Window
 
     private void Colors_Click(object sender, RoutedEventArgs e)
     {
-        var dialog = new ColorSettingsWindow(_colorScheme)
+        var dialog = new ColorSettingsWindow(ColorTheme.CurrentColors)
         {
             Owner = this
         };
@@ -979,10 +976,36 @@ public partial class MainWindow : Window
             return;
         }
 
-        _colorScheme = dialog.Scheme;
-        ColorTheme.Apply(_colorScheme);
-        _settings.Colors = _colorScheme.Clone();
+        ColorTheme.SetScheme(dialog.Scheme);
+        ColorTheme.SaveTo(_settings);
         _settings.Save();
+    }
+
+    private void Theme_Changed(object sender, RoutedEventArgs e)
+    {
+        if (sender is not RadioButton button || button.IsChecked != true)
+        {
+            return;
+        }
+
+        AppTheme theme = ReferenceEquals(button, DarkThemeButton) ? AppTheme.Dark : AppTheme.Light;
+        if (ColorTheme.CurrentTheme != theme)
+        {
+            ColorTheme.SetTheme(theme);
+            ColorTheme.Persist();
+        }
+    }
+
+    private void OnThemeChanged()
+    {
+        SyncThemeButtons();
+        _vm.StatusColor = ColorTheme.GetStatusBrush(_statusTone);
+    }
+
+    private void SyncThemeButtons()
+    {
+        LightThemeButton.IsChecked = ColorTheme.CurrentTheme == AppTheme.Light;
+        DarkThemeButton.IsChecked = ColorTheme.CurrentTheme == AppTheme.Dark;
     }
 
     private void InitializeCompareTypes()
@@ -1301,6 +1324,7 @@ public partial class MainWindow : Window
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
         _cts?.Cancel();
+        ColorTheme.ThemeChanged -= OnThemeChanged;
 
         _settings.LeftFolder = _vm.LeftPath;
         _settings.RightFolder = _vm.RightPath;
@@ -1314,7 +1338,7 @@ public partial class MainWindow : Window
         _settings.RestoredDirectories = _restoredByPair.ToDictionary(
             pair => pair.Key,
             pair => pair.Value.ToList());
-        _settings.Colors = _colorScheme.Clone();
+        ColorTheme.SaveTo(_settings);
         _settings.SelectedCompareType = CompareTypeBox.SelectedItem is CompareTypeGroup selected
             && !selected.IsCreateNew
             ? selected.Name
@@ -1327,13 +1351,6 @@ public partial class MainWindow : Window
         }
 
         _settings.Save();
-    }
-
-    private static Brush CreateBrush(byte r, byte g, byte b)
-    {
-        var brush = new SolidColorBrush(Color.FromRgb(r, g, b));
-        brush.Freeze();
-        return brush;
     }
 
     private void PersistRestoredDirectories()

@@ -10,7 +10,7 @@ public partial class App : Application
         base.OnStartup(e);
 
         var settings = AppSettings.Load();
-        ColorTheme.Apply(ColorTheme.Normalize(settings.Colors));
+        ColorTheme.Initialize(settings);
 
         Window window;
         string? first = e.Args.Length > 0 ? e.Args[0] : null;

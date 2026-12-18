@@ -20,7 +20,9 @@ public sealed class AppSettings
     public List<DirectoryExclusionRule>? ExclusionRules { get; set; }
     public int ExclusionRulesVersion { get; set; }
     public Dictionary<string, List<string>>? RestoredDirectories { get; set; }
+    public string? Theme { get; set; }
     public ColorScheme? Colors { get; set; }
+    public ColorScheme? DarkColors { get; set; }
     public double Width { get; set; } = 1400;
     public double Height { get; set; } = 900;
     public bool Maximized { get; set; }

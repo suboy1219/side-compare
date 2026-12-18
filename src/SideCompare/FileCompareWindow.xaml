@@ -6,7 +6,8 @@
         Icon="pack://application:,,,/SideCompare;component/app.ico"
         Width="1280" Height="800" MinWidth="900" MinHeight="520"
         WindowStartupLocation="CenterOwner"
-        Background="{StaticResource AppBgBrush}"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource InkBrush}"
         FontFamily="Microsoft YaHei UI" FontSize="13"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True" SnapsToDevicePixels="True"
@@ -31,7 +32,7 @@
                                 <Setter Property="Background" Value="{DynamicResource ChangedBgBrush}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding Kind}" Value="RightOnly">
-                                <Setter Property="Background" Value="{StaticResource FillerBrush}"/>
+                                <Setter Property="Background" Value="{DynamicResource FillerBrush}"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -43,7 +44,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding Left.Number}"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                           Margin="0,0,10,0" Foreground="#A5ABB4" FontSize="11.5"
+                           Margin="0,0,10,0" Foreground="{DynamicResource LineNumberBrush}" FontSize="11.5"
                            FontFamily="{StaticResource MonoFont}"/>
                 <Border Grid.Column="1" Width="3" Margin="0,2,0,2">
                     <Border.Style>
@@ -81,7 +82,7 @@
                                 <Setter Property="Background" Value="{DynamicResource ChangedBgBrush}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding Kind}" Value="LeftOnly">
-                                <Setter Property="Background" Value="{StaticResource FillerBrush}"/>
+                                <Setter Property="Background" Value="{DynamicResource FillerBrush}"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -93,7 +94,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding Right.Number}"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                           Margin="0,0,10,0" Foreground="#A5ABB4" FontSize="11.5"
+                           Margin="0,0,10,0" Foreground="{DynamicResource LineNumberBrush}" FontSize="11.5"
                            FontFamily="{StaticResource MonoFont}"/>
                 <Border Grid.Column="1" Width="3" Margin="0,2,0,2">
                     <Border.Style>
@@ -131,7 +132,7 @@
                                 <Setter Property="Background" Value="{DynamicResource ChangedBgBrush}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding Kind}" Value="RightOnly">
-                                <Setter Property="Background" Value="{StaticResource FillerBrush}"/>
+                                <Setter Property="Background" Value="{DynamicResource FillerBrush}"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -143,7 +144,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding LeftOffsetText}"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                           Margin="0,0,10,0" Foreground="#A5ABB4" FontSize="11.5"
+                           Margin="0,0,10,0" Foreground="{DynamicResource LineNumberBrush}" FontSize="11.5"
                            FontFamily="{StaticResource MonoFont}"/>
                 <Border Grid.Column="1" Width="3" Margin="0,2,0,2">
                     <Border.Style>
@@ -181,7 +182,7 @@
                                 <Setter Property="Background" Value="{DynamicResource ChangedBgBrush}"/>
                             </DataTrigger>
                             <DataTrigger Binding="{Binding Kind}" Value="LeftOnly">
-                                <Setter Property="Background" Value="{StaticResource FillerBrush}"/>
+                                <Setter Property="Background" Value="{DynamicResource FillerBrush}"/>
                             </DataTrigger>
                         </Style.Triggers>
                     </Style>
@@ -193,7 +194,7 @@
                 </Grid.ColumnDefinitions>
                 <TextBlock Text="{Binding RightOffsetText}"
                            HorizontalAlignment="Right" VerticalAlignment="Center"
-                           Margin="0,0,10,0" Foreground="#A5ABB4" FontSize="11.5"
+                           Margin="0,0,10,0" Foreground="{DynamicResource LineNumberBrush}" FontSize="11.5"
                            FontFamily="{StaticResource MonoFont}"/>
                 <Border Grid.Column="1" Width="3" Margin="0,2,0,2">
                     <Border.Style>
@@ -232,11 +233,11 @@
             <RowDefinition Height="30"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="0" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,0,0,1">
             <Grid Margin="10,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Width="26" Height="26" CornerRadius="7" Background="{StaticResource AccentBrush}"
+                    <Border Width="26" Height="26" CornerRadius="7" Background="{DynamicResource AccentFillBrush}"
                             Margin="0,0,10,0">
                         <TextBlock Text="≠" Foreground="White" FontSize="17" FontWeight="Bold"
                                    HorizontalAlignment="Center" VerticalAlignment="Center"
@@ -274,11 +275,11 @@
                             <TextBlock Text="比较" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Border Background="#EEF2FF" BorderBrush="#C7D2FE" BorderThickness="1"
+                    <Border Background="{DynamicResource HexBadgeBgBrush}" BorderBrush="{DynamicResource HexBadgeBorderBrush}" BorderThickness="1"
                             CornerRadius="5" Padding="8,3" Margin="8,0,0,0"
                             VerticalAlignment="Center"
                             Visibility="{Binding IsHexMode, Converter={StaticResource BoolToVis}}">
-                        <TextBlock Text="十六进制 · 只读" FontSize="11.5" Foreground="#3730A3"/>
+                        <TextBlock Text="十六进制 · 只读" FontSize="11.5" Foreground="{DynamicResource HexBadgeInkBrush}"/>
                     </Border>
 
                     <Rectangle Style="{StaticResource ToolSeparator}"/>
@@ -287,7 +288,7 @@
                             ToolTip="上一处差异 (Shift+F7)">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource ChevronUpGeometry}" Width="11" Height="7"
-                                  Stretch="Uniform" Stroke="#4B5563" StrokeThickness="1.4"
+                                  Stretch="Uniform" Stroke="{DynamicResource ToolIconBrush}" StrokeThickness="1.4"
                                   Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBlock Text="上一处" VerticalAlignment="Center"/>
                         </StackPanel>
@@ -296,7 +297,7 @@
                             ToolTip="下一处差异 (F7)">
                         <StackPanel Orientation="Horizontal">
                             <Path Data="{StaticResource ChevronDownGeometry}" Width="11" Height="7"
-                                  Stretch="Uniform" Stroke="#4B5563" StrokeThickness="1.4"
+                                  Stretch="Uniform" Stroke="{DynamicResource ToolIconBrush}" StrokeThickness="1.4"
                                   Fill="Transparent" VerticalAlignment="Center" Margin="0,0,6,0"/>
                             <TextBlock Text="下一处" VerticalAlignment="Center"/>
                         </StackPanel>
@@ -314,6 +315,16 @@
                                   Click="Option_Changed"
                                   Visibility="{Binding IsTextMode, Converter={StaticResource BoolToVis}}"
                                   ToolTip="比较时忽略字母大小写"/>
+                    <Border Background="{DynamicResource SegmentBgBrush}" CornerRadius="7" Padding="2"
+                            Margin="6,0,0,0" VerticalAlignment="Center"
+                            ToolTip="切换亮色或暗色主题">
+                        <StackPanel Orientation="Horizontal">
+                            <RadioButton x:Name="LightThemeButton" Style="{StaticResource SegmentButton}"
+                                         Content="亮色" GroupName="ThemeMode" Checked="Theme_Changed"/>
+                            <RadioButton x:Name="DarkThemeButton" Style="{StaticResource SegmentButton}"
+                                         Content="暗色" GroupName="ThemeMode" Checked="Theme_Changed"/>
+                        </StackPanel>
+                    </Border>
                     <Rectangle Style="{StaticResource ToolSeparator}"/>
                     <Button Style="{StaticResource SecondaryButton}" Click="Swap_Click"
                             ToolTip="交换左右两侧 (Ctrl+Shift+S)">
@@ -333,7 +344,7 @@
             </Grid.RowDefinitions>
 
             <ProgressBar Grid.Row="0" Height="2" IsIndeterminate="True" BorderThickness="0"
-                         Background="Transparent" Foreground="{StaticResource AccentBrush}"
+                         Background="Transparent" Foreground="{DynamicResource AccentBrush}"
                          Visibility="{Binding IsBusy, Converter={StaticResource BoolToVis}}"/>
 
             <Grid Grid.Row="1">
@@ -343,7 +354,7 @@
                     <ColumnDefinition Width="*" MinWidth="300"/>
                 </Grid.ColumnDefinitions>
 
-                <Grid x:Name="LeftPane" Grid.Column="0" Background="White"
+                <Grid x:Name="LeftPane" Grid.Column="0" Background="{DynamicResource PaneBgBrush}"
                       PreviewMouseRightButtonUp="LeftPane_PreviewMouseRightButtonUp"
                       AllowDrop="True" Drop="LeftPane_Drop" DragOver="Pane_DragOver">
                     <Grid.RowDefinitions>
@@ -352,14 +363,14 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+                    <Border Grid.Row="0" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                             BorderThickness="0,0,0,1" Padding="10,8">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Border Background="#F7F8FA" BorderBrush="#E3E6EB" BorderThickness="1"
+                            <Border Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1"
                                     CornerRadius="6" Height="32">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -367,13 +378,13 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <Path Data="{StaticResource FolderIconGeometry}" Width="14" Height="14"
-                                          Stretch="Uniform" Fill="Transparent" Stroke="#8A9199"
+                                          Stretch="Uniform" Fill="Transparent" Stroke="{DynamicResource SubtleIconBrush}"
                                           StrokeThickness="1.2" VerticalAlignment="Center" Margin="10,0,7,0"/>
                                     <Grid Grid.Column="1">
                                         <TextBox x:Name="LeftPathBox" Style="{StaticResource PathBox}"
                                                  Text="{Binding LeftPath, UpdateSourceTrigger=PropertyChanged}"
                                                  KeyDown="PathBox_KeyDown"/>
-                                        <TextBlock Text="输入或拖入文件路径…" Foreground="#A8AEB8"
+                                        <TextBlock Text="输入或拖入文件路径…" Foreground="{DynamicResource PlaceholderBrush}"
                                                    FontSize="12.5" VerticalAlignment="Center"
                                                    IsHitTestVisible="False"
                                                    Visibility="{Binding LeftPath, Converter={StaticResource EmptyStringToVisible}}"/>
@@ -385,7 +396,7 @@
                         </Grid>
                     </Border>
 
-                    <Border Grid.Row="1" Background="#FBFBFD" BorderBrush="{StaticResource LineBrush}"
+                    <Border Grid.Row="1" Background="{DynamicResource SubPaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                             BorderThickness="0,0,0,1" Padding="12,5">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -395,17 +406,17 @@
                             <TextBlock Text="{Binding LeftTitle}" FontSize="12.5" FontWeight="SemiBold"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             <TextBlock Grid.Column="1" Text="{Binding LeftMeta}" FontSize="11.5"
-                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                        Margin="10,0,0,0"/>
                         </Grid>
                     </Border>
 
-                    <Grid Grid.Row="2" Background="White">
+                    <Grid Grid.Row="2" Background="{DynamicResource PaneBgBrush}">
                         <ListBox x:Name="LeftList"
                                  ItemsSource="{Binding Rows}"
                                  ItemTemplateSelector="{StaticResource LeftRowSelector}"
                                  ItemContainerStyle="{StaticResource DiffItemStyle}"
-                                 BorderThickness="0" Background="White"
+                                 BorderThickness="0" Background="{DynamicResource PaneBgBrush}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  VirtualizingPanel.IsVirtualizing="True"
@@ -424,24 +435,24 @@
                                 IsHitTestVisible="False" ClipToBounds="True"
                                 SizeChanged="DiffOverview_SizeChanged"/>
 
-                        <Border Background="#FCFCFD"
+                        <Border Background="{DynamicResource EmptyBgBrush}"
                                 Visibility="{Binding ShowLeftNotice, Converter={StaticResource BoolToVis}}">
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
                                         MaxWidth="360" Margin="24,0">
-                                <Border Width="58" Height="58" CornerRadius="16" Background="#F1F3F7"
+                                <Border Width="58" Height="58" CornerRadius="16" Background="{DynamicResource EmptyIconBgBrush}"
                                         HorizontalAlignment="Center">
-                                    <Path Data="{StaticResource FolderIconGeometry}" Width="28" Height="24" Stretch="Uniform" Fill="Transparent" Stroke="#9AA3AF" StrokeThickness="1.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Path Data="{StaticResource FolderIconGeometry}" Width="28" Height="24" Stretch="Uniform" Fill="Transparent" Stroke="{DynamicResource EmptyIconBrush}" StrokeThickness="1.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <TextBlock Text="{Binding LeftNotice}" FontSize="12.5"
-                                           Foreground="{StaticResource MutedBrush}"
+                                           Foreground="{DynamicResource MutedBrush}"
                                            TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0"/>
                             </StackPanel>
                         </Border>
                     </Grid>
                 </Grid>
 
-                <Grid Grid.Column="1" Background="#FAFAFB" ClipToBounds="True">
-                    <Border BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,1,0"/>
+                <Grid Grid.Column="1" Background="{DynamicResource GutterBgBrush}" ClipToBounds="True">
+                    <Border BorderBrush="{DynamicResource LineBrush}" BorderThickness="1,0,1,0"/>
                     <Canvas x:Name="HunkActionLayer" Background="{x:Null}"
                             SizeChanged="HunkActionLayer_SizeChanged">
                         <StackPanel x:Name="HunkActions" Width="26" Visibility="Collapsed">
@@ -452,7 +463,7 @@
                                     ToolTip="把当前差异块复制到左侧 (Alt+←)">
                                 <Path Data="{StaticResource CopyLeftGeometry}" Width="13" Height="11"
                                       Stretch="Uniform" Fill="Transparent"
-                                      Stroke="{StaticResource AccentBrush}" StrokeThickness="1.7"
+                                      Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.7"
                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                       StrokeLineJoin="Round"/>
                             </Button>
@@ -463,7 +474,7 @@
                                     ToolTip="把当前差异块复制到右侧 (Alt+→)">
                                 <Path Data="{StaticResource CopyRightGeometry}" Width="13" Height="11"
                                       Stretch="Uniform" Fill="Transparent"
-                                      Stroke="{StaticResource AccentBrush}" StrokeThickness="1.7"
+                                      Stroke="{DynamicResource AccentBrush}" StrokeThickness="1.7"
                                       StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                                       StrokeLineJoin="Round"/>
                             </Button>
@@ -471,7 +482,7 @@
                     </Canvas>
                 </Grid>
 
-                <Grid x:Name="RightPane" Grid.Column="2" Background="White"
+                <Grid x:Name="RightPane" Grid.Column="2" Background="{DynamicResource PaneBgBrush}"
                       PreviewMouseRightButtonUp="RightPane_PreviewMouseRightButtonUp"
                       AllowDrop="True" Drop="RightPane_Drop" DragOver="Pane_DragOver">
                     <Grid.RowDefinitions>
@@ -480,14 +491,14 @@
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
 
-                    <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+                    <Border Grid.Row="0" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                             BorderThickness="0,0,0,1" Padding="10,8">
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*"/>
                                 <ColumnDefinition Width="Auto"/>
                             </Grid.ColumnDefinitions>
-                            <Border Background="#F7F8FA" BorderBrush="#E3E6EB" BorderThickness="1"
+                            <Border Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1"
                                     CornerRadius="6" Height="32">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
@@ -495,13 +506,13 @@
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
                                     <Path Data="{StaticResource FolderIconGeometry}" Width="14" Height="14"
-                                          Stretch="Uniform" Fill="Transparent" Stroke="#8A9199"
+                                          Stretch="Uniform" Fill="Transparent" Stroke="{DynamicResource SubtleIconBrush}"
                                           StrokeThickness="1.2" VerticalAlignment="Center" Margin="10,0,7,0"/>
                                     <Grid Grid.Column="1">
                                         <TextBox x:Name="RightPathBox" Style="{StaticResource PathBox}"
                                                  Text="{Binding RightPath, UpdateSourceTrigger=PropertyChanged}"
                                                  KeyDown="PathBox_KeyDown"/>
-                                        <TextBlock Text="输入或拖入文件路径…" Foreground="#A8AEB8"
+                                        <TextBlock Text="输入或拖入文件路径…" Foreground="{DynamicResource PlaceholderBrush}"
                                                    FontSize="12.5" VerticalAlignment="Center"
                                                    IsHitTestVisible="False"
                                                    Visibility="{Binding RightPath, Converter={StaticResource EmptyStringToVisible}}"/>
@@ -513,7 +524,7 @@
                         </Grid>
                     </Border>
 
-                    <Border Grid.Row="1" Background="#FBFBFD" BorderBrush="{StaticResource LineBrush}"
+                    <Border Grid.Row="1" Background="{DynamicResource SubPaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                             BorderThickness="0,0,0,1" Padding="12,5">
                         <Grid>
                             <Grid.ColumnDefinitions>
@@ -523,17 +534,17 @@
                             <TextBlock Text="{Binding RightTitle}" FontSize="12.5" FontWeight="SemiBold"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                             <TextBlock Grid.Column="1" Text="{Binding RightMeta}" FontSize="11.5"
-                                       Foreground="{StaticResource MutedBrush}" VerticalAlignment="Center"
+                                       Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                        Margin="10,0,0,0"/>
                         </Grid>
                     </Border>
 
-                    <Grid Grid.Row="2" Background="White">
+                    <Grid Grid.Row="2" Background="{DynamicResource PaneBgBrush}">
                         <ListBox x:Name="RightList"
                                  ItemsSource="{Binding Rows}"
                                  ItemTemplateSelector="{StaticResource RightRowSelector}"
                                  ItemContainerStyle="{StaticResource DiffItemStyle}"
-                                 BorderThickness="0" Background="White"
+                                 BorderThickness="0" Background="{DynamicResource PaneBgBrush}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  VirtualizingPanel.IsVirtualizing="True"
@@ -552,16 +563,16 @@
                                 IsHitTestVisible="False" ClipToBounds="True"
                                 SizeChanged="DiffOverview_SizeChanged"/>
 
-                        <Border Background="#FCFCFD"
+                        <Border Background="{DynamicResource EmptyBgBrush}"
                                 Visibility="{Binding ShowRightNotice, Converter={StaticResource BoolToVis}}">
                             <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center"
                                         MaxWidth="360" Margin="24,0">
-                                <Border Width="58" Height="58" CornerRadius="16" Background="#F1F3F7"
+                                <Border Width="58" Height="58" CornerRadius="16" Background="{DynamicResource EmptyIconBgBrush}"
                                         HorizontalAlignment="Center">
-                                    <Path Data="{StaticResource FolderIconGeometry}" Width="28" Height="24" Stretch="Uniform" Fill="Transparent" Stroke="#9AA3AF" StrokeThickness="1.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    <Path Data="{StaticResource FolderIconGeometry}" Width="28" Height="24" Stretch="Uniform" Fill="Transparent" Stroke="{DynamicResource EmptyIconBrush}" StrokeThickness="1.2" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Border>
                                 <TextBlock Text="{Binding RightNotice}" FontSize="12.5"
-                                           Foreground="{StaticResource MutedBrush}"
+                                           Foreground="{DynamicResource MutedBrush}"
                                            TextWrapping="Wrap" TextAlignment="Center" Margin="0,12,0,0"/>
                             </StackPanel>
                         </Border>
@@ -570,7 +581,7 @@
             </Grid>
         </Grid>
 
-        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="2" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,1,0,0">
             <Grid Margin="12,0">
                 <Grid.ColumnDefinitions>
@@ -588,13 +599,13 @@
                 </Grid>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right"
                             VerticalAlignment="Center">
-                    <TextBlock Text="{Binding HunkText}" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock Text="{Binding HunkText}" FontSize="12" Foreground="{DynamicResource MutedBrush}"
                                Margin="0,0,16,0"/>
                     <TextBlock Text="Alt+←/→ 复制 · F7 下一处 · Shift+F7 上一处 · F5 重新比较"
-                               FontSize="11.5" Foreground="{StaticResource FaintBrush}"
+                               FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
                                Visibility="{Binding IsTextMode, Converter={StaticResource BoolToVis}}"/>
                     <TextBlock Text="只读十六进制视图 · F7 下一处 · Shift+F7 上一处 · F5 重新比较"
-                               FontSize="11.5" Foreground="{StaticResource FaintBrush}"
+                               FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
                                Visibility="{Binding IsHexMode, Converter={StaticResource BoolToVis}}"/>
                 </StackPanel>
             </Grid>

@@ -7,7 +7,7 @@ namespace SideCompare;
 
 public partial class ColorSettingsWindow : Window
 {
-    private static readonly string[] Palette =
+    private static readonly string[] LightPalette =
     [
         "#FFFFFF", "#F7F8FA", "#F1F5F9", "#E2E8F0",
         "#FDECEE", "#FBC4C9", "#F87171", "#D93F4A",
@@ -17,13 +17,25 @@ public partial class ColorSettingsWindow : Window
         "#F3E8FF", "#DDD6FE", "#C084FC", "#7C3AED"
     ];
 
+    private static readonly string[] DarkPalette =
+    [
+        "#1D2128", "#242A33", "#2B323D", "#313844",
+        "#3A2026", "#6B2B34", "#F87171", "#FCA5A5",
+        "#1F3B2B", "#285B3C", "#4ADE80", "#86EFAC",
+        "#3B331C", "#6B5416", "#FACC15", "#FDE68A",
+        "#1F2E47", "#243552", "#7AB0FF", "#60A5FA",
+        "#2E1F45", "#4C1D95", "#C084FC", "#A78BFA"
+    ];
+
     private TextBox? _swatchTarget;
 
     public ColorSettingsWindow(ColorScheme scheme)
     {
         InitializeComponent();
+        ColorTheme.AttachWindow(this);
+        Title = ColorTheme.CurrentTheme == AppTheme.Dark ? "比对颜色 · 暗色" : "比对颜色 · 亮色";
 
-        ColorScheme current = ColorTheme.Normalize(scheme);
+        ColorScheme current = ColorTheme.Normalize(scheme, ColorTheme.CurrentTheme);
         SameBgBox.Text = current.SameBackground;
         LeftOnlyBgBox.Text = current.LeftOnlyBackground;
         LeftOnlyAccentBox.Text = current.LeftOnlyAccent;
@@ -42,9 +54,9 @@ public partial class ColorSettingsWindow : Window
 
     private void BuildPalette()
     {
-        var borderBrush = new SolidColorBrush(Color.FromRgb(0xCB, 0xD1, 0xDA));
-        borderBrush.Freeze();
-        foreach (string hex in Palette)
+        Brush borderBrush = ColorTheme.GetBrush("SwatchBorderBrush");
+        string[] palette = ColorTheme.CurrentTheme == AppTheme.Dark ? DarkPalette : LightPalette;
+        foreach (string hex in palette)
         {
             var button = new Button
             {
@@ -100,7 +112,7 @@ public partial class ColorSettingsWindow : Window
 
     private void Reset_Click(object sender, RoutedEventArgs e)
     {
-        var defaults = new ColorScheme();
+        ColorScheme defaults = ColorTheme.DefaultScheme(ColorTheme.CurrentTheme);
         SameBgBox.Text = defaults.SameBackground;
         LeftOnlyBgBox.Text = defaults.LeftOnlyBackground;
         LeftOnlyAccentBox.Text = defaults.LeftOnlyAccent;

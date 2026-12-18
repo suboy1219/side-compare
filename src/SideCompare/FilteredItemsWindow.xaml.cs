@@ -18,6 +18,7 @@ public partial class FilteredItemsWindow : Window
         _items = items;
         _rules = DirectoryExclusions.Normalize(rules).Select(rule => rule.Clone()).ToList();
         InitializeComponent();
+        ColorTheme.AttachWindow(this);
 
         ItemsList.ItemsSource = items;
 

@@ -5,7 +5,8 @@
         Icon="pack://application:,,,/SideCompare;component/app.ico"
         Width="760" Height="560" MinWidth="680" MinHeight="460"
         WindowStartupLocation="CenterOwner"
-        Background="{StaticResource AppBgBrush}"
+        Background="{DynamicResource AppBgBrush}"
+        Foreground="{DynamicResource InkBrush}"
         FontFamily="Microsoft YaHei UI" FontSize="13"
         TextOptions.TextFormattingMode="Display"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
@@ -17,11 +18,11 @@
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
 
-        <Border Grid.Row="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="0" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,0,0,1" Padding="18,14">
             <StackPanel>
                 <TextBlock Text="文件/目录过滤规则" FontSize="14.5" FontWeight="SemiBold"/>
-                <TextBlock FontSize="12" Foreground="{StaticResource MutedBrush}" TextWrapping="Wrap"
+                <TextBlock FontSize="12" Foreground="{DynamicResource MutedBrush}" TextWrapping="Wrap"
                            Margin="0,6,0,0"
                            Text="按名称匹配，支持 * 和 ? 通配符；默认规则 .* 会过滤所有以点号开头的文件和目录。Unity 缓存规则只在项目根目录生效，项目根目录指同级存在 Assets 目录的文件夹。"/>
             </StackPanel>
@@ -34,19 +35,19 @@
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
 
-            <Border Grid.Column="0" Background="White" BorderBrush="{StaticResource LineBrush}"
+            <Border Grid.Column="0" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                     BorderThickness="1" CornerRadius="8">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="32"/>
                         <RowDefinition Height="*"/>
                     </Grid.RowDefinitions>
-                    <Border Background="#FBFBFD" BorderBrush="{StaticResource LineBrush}"
+                    <Border Background="{DynamicResource SubPaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                             BorderThickness="0,0,0,1" CornerRadius="8,8,0,0" Padding="12,0">
-                        <TextBlock Text="规则" FontSize="11.5" Foreground="{StaticResource FaintBrush}"
+                        <TextBlock Text="规则" FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
                                    VerticalAlignment="Center"/>
                     </Border>
-                    <ListBox x:Name="RulesList" Grid.Row="1" BorderThickness="0" Background="White"
+                    <ListBox x:Name="RulesList" Grid.Row="1" BorderThickness="0" Background="{DynamicResource PaneBgBrush}"
                              SelectionChanged="RulesList_SelectionChanged"
                              ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                         <ListBox.ItemTemplate>
@@ -54,7 +55,7 @@
                                 <StackPanel Margin="12,7">
                                     <TextBlock Text="{Binding Name}" FontSize="12.5"/>
                                     <TextBlock Text="{Binding ScopeText}" FontSize="11"
-                                               Foreground="{StaticResource FaintBrush}" Margin="0,2,0,0"/>
+                                               Foreground="{DynamicResource FaintBrush}" Margin="0,2,0,0"/>
                                 </StackPanel>
                             </DataTemplate>
                         </ListBox.ItemTemplate>
@@ -62,17 +63,17 @@
                 </Grid>
             </Border>
 
-            <Border Grid.Column="2" Background="White" BorderBrush="{StaticResource LineBrush}"
+            <Border Grid.Column="2" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                     BorderThickness="1" CornerRadius="8" Padding="16">
                 <StackPanel>
-                    <TextBlock Text="规则名称" FontSize="12" Foreground="{StaticResource MutedBrush}"/>
-                    <Border Background="#F7F8FA" BorderBrush="#E3E6EB" BorderThickness="1"
+                    <TextBlock Text="规则名称" FontSize="12" Foreground="{DynamicResource MutedBrush}"/>
+                    <Border Background="{DynamicResource InputBgBrush}" BorderBrush="{DynamicResource InputBorderBrush}" BorderThickness="1"
                             CornerRadius="6" Height="30" Margin="0,6,0,0">
                         <TextBox x:Name="NameBox" Style="{StaticResource PathBox}" Padding="8,0"
                                  FontFamily="{StaticResource MonoFont}"/>
                     </Border>
 
-                    <TextBlock Text="匹配范围" FontSize="12" Foreground="{StaticResource MutedBrush}"
+                    <TextBlock Text="匹配范围" FontSize="12" Foreground="{DynamicResource MutedBrush}"
                                Margin="0,14,0,0"/>
                     <ComboBox x:Name="ScopeBox" Height="30" Margin="0,6,0,0"
                               VerticalContentAlignment="Center">
@@ -81,7 +82,7 @@
                     </ComboBox>
 
                     <TextBlock Text="示例：.* 过滤 .github、.idea、.vscode、.gitignore 等隐藏项；Temp 仅在 Unity 项目根目录生效。"
-                               FontSize="11.5" Foreground="{StaticResource FaintBrush}"
+                               FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
                                TextWrapping="Wrap" Margin="0,10,0,0"/>
 
                     <StackPanel Orientation="Horizontal" Margin="0,18,0,0">
@@ -93,13 +94,13 @@
                                 Margin="8,0,0,0" Click="Delete_Click"/>
                     </StackPanel>
 
-                    <TextBlock x:Name="ErrorText" FontSize="12" Foreground="{StaticResource DangerBrush}"
+                    <TextBlock x:Name="ErrorText" FontSize="12" Foreground="{DynamicResource DangerBrush}"
                                TextWrapping="Wrap" Margin="0,12,0,0" Visibility="Collapsed"/>
                 </StackPanel>
             </Border>
         </Grid>
 
-        <Border Grid.Row="2" Background="White" BorderBrush="{StaticResource LineBrush}"
+        <Border Grid.Row="2" Background="{DynamicResource PaneBgBrush}" BorderBrush="{DynamicResource LineBrush}"
                 BorderThickness="0,1,0,0" Padding="18,10">
             <Grid>
                 <Button Content="恢复默认" Style="{StaticResource ToolButton}"

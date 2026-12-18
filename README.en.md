@@ -68,6 +68,7 @@ The diff engine uses Myers O(ND) with linear-space bisection. For text, each lin
 - Status bar progress: scanned folder count during the scan, then percentage and completed/total during file comparison.
 - The status bar has an Auto / Full speed switch. Auto reads with a single worker and 64 KB buffers, and limits total reads from both sides to about 32 MB/s so the rest of the system stays responsive. Full uses twice the logical core count (up to 32) with 1 MB read buffers to push CPU and disk usage harder. Switching takes effect immediately, even during a running comparison.
 - Custom colors for folder states and inline highlights, persisted across restarts.
+- Toolbar switch between Light and Dark themes; windows, dialogs and menus update together, and each theme keeps its own saved custom palette.
 - Remembers recent folders, window size, speed mode and toggle states.
 - Status bar shows left-only, right-only, changed, same, elapsed time and read-error counts.
 
@@ -88,7 +89,7 @@ All of these colors can be changed from the Color… button in the toolbar:
 - `Different` background and marker color
 - Inline `Deleted highlight` and `Added highlight`
 
-Click a swatch to pick from 24 presets, or type `#RRGGBB` directly. The window previews changes live. Reset restores all defaults; Save applies the colors immediately and writes `%APPDATA%\SideCompare\settings.json`, so they survive restarts.
+Click a swatch to pick from 24 presets, or type `#RRGGBB` directly. The window previews changes live. Reset restores the defaults for the current theme; Save applies the colors immediately and writes `%APPDATA%\SideCompare\settings.json`, so they survive restarts. Light and Dark themes keep separate palettes, applied automatically when you switch themes.
 
 ## Comparison rules
 

@@ -12,6 +12,7 @@ public partial class ExclusionRulesWindow : Window
     public ExclusionRulesWindow(IEnumerable<DirectoryExclusionRule> rules, string? preferredName = null)
     {
         InitializeComponent();
+        ColorTheme.AttachWindow(this);
 
         _rules = new ObservableCollection<DirectoryExclusionRule>(
             DirectoryExclusions.Normalize(rules).Select(rule => rule.Clone()));
