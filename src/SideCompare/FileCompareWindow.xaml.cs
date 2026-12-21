@@ -11,6 +11,7 @@ using System.Windows.Threading;
 using Microsoft.Win32;
 using SideCompare.Diff;
 using SideCompare.Interop;
+using SideCompare.Ui;
 using SideCompare.ViewModels;
 
 namespace SideCompare;
@@ -43,6 +44,8 @@ public partial class FileCompareWindow : Window
         InitializeComponent();
         ColorTheme.AttachWindow(this);
         ColorTheme.ThemeChanged += OnThemeChanged;
+        LeftList.ItemContainerGenerator.StatusChanged += ItemContainerGenerator_StatusChanged;
+        RightList.ItemContainerGenerator.StatusChanged += ItemContainerGenerator_StatusChanged;
         SyncThemeButtons();
         DataContext = _vm;
 
@@ -162,6 +165,7 @@ public partial class FileCompareWindow : Window
         }
 
         _vm.Rows = rows;
+        PrepareTextStateForCompare(rows);
         _vm.HasDiff = outcome.Error == null && HunkCount > 0;
 
         _vm.LeftTitle = outcome.Left.Path.Length > 0 ? outcome.Left.FileName : "未选择文件";
@@ -253,6 +257,7 @@ public partial class FileCompareWindow : Window
                 : 0;
             _pendingHunk = -1;
             GoToHunk(target, focusList: false);
+            SchedulePostResetRefresh();
             return;
         }
 
@@ -275,6 +280,7 @@ public partial class FileCompareWindow : Window
 
         BuildDiffMarkers();
         PositionHunkActions();
+        SchedulePostResetRefresh();
     }
 
     private void DiffOverview_SizeChanged(object sender, SizeChangedEventArgs e)
@@ -508,6 +514,9 @@ public partial class FileCompareWindow : Window
         SyncThemeButtons();
         _vm.StatusColor = ColorTheme.GetStatusBrush(_statusTone);
         BuildDiffMarkers();
+        HighlightTextBlock.InvalidateAppearance();
+        RefreshVisibleHighlights(true, force: true);
+        RefreshVisibleHighlights(false, force: true);
     }
 
     private void SyncThemeButtons()
@@ -766,7 +775,7 @@ public partial class FileCompareWindow : Window
 
         if (focusList)
         {
-            LeftList.Focus();
+            (_activeSideIsLeft ? LeftList : RightList).Focus();
         }
     }
 
@@ -974,6 +983,12 @@ public partial class FileCompareWindow : Window
             return;
         }
 
+        if (HasActiveTextHighlights)
+        {
+            RefreshVisibleHighlights(ReferenceEquals(source, LeftList));
+            QueueVisibleHighlightRefresh();
+        }
+
         if (ReferenceEquals(source, LeftList))
         {
             PositionHunkActions();
@@ -1047,7 +1062,17 @@ public partial class FileCompareWindow : Window
         if (e.Key == Key.Escape)
         {
             e.Handled = true;
+            if (CloseOpenSearchFromWindow())
+            {
+                return;
+            }
+
             Close();
+            return;
+        }
+
+        if (HandleTextShortcut(e))
+        {
             return;
         }
 
@@ -1123,6 +1148,12 @@ public partial class FileCompareWindow : Window
             return;
         }
 
+        if (TryShowTextContextMenu(LeftList, true, e))
+        {
+            e.Handled = true;
+            return;
+        }
+
         ShowShellContextMenu(_vm.LeftPath, e);
     }
 
@@ -1130,6 +1161,12 @@ public partial class FileCompareWindow : Window
     {
         if (KeepNativeContextMenu(e.OriginalSource))
         {
+            return;
+        }
+
+        if (TryShowTextContextMenu(RightList, false, e))
+        {
+            e.Handled = true;
             return;
         }
 

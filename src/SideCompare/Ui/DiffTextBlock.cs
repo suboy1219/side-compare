@@ -1,24 +1,23 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Media;
 using SideCompare.Diff;
 
 namespace SideCompare.Ui;
 
-public sealed class DiffTextBlock : TextBlock
+public sealed class DiffTextBlock : HighlightTextBlock
 {
     public static readonly DependencyProperty LineProperty = DependencyProperty.Register(
         nameof(Line),
         typeof(LineView),
         typeof(DiffTextBlock),
-        new PropertyMetadata(null, OnContentChanged));
+        new PropertyMetadata(null, OnLineChanged));
 
     public static readonly DependencyProperty ChangedBrushProperty = DependencyProperty.Register(
         nameof(ChangedBrush),
         typeof(Brush),
         typeof(DiffTextBlock),
-        new PropertyMetadata(null, OnContentChanged));
+        new PropertyMetadata(null, OnBrushChanged));
 
     public LineView? Line
     {
@@ -32,40 +31,30 @@ public sealed class DiffTextBlock : TextBlock
         set => SetValue(ChangedBrushProperty, value);
     }
 
-    private static void OnContentChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    private static void OnLineChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
+    {
+        ((DiffTextBlock)d).ResetHighlights();
+    }
+
+    private static void OnBrushChanged(DependencyObject d, DependencyPropertyChangedEventArgs e)
     {
         ((DiffTextBlock)d).Rebuild();
     }
 
-    private void Rebuild()
+    protected override Brush? RenderChangedBrush => ChangedBrush;
+
+    protected override bool TryGetLine(out string text, out IReadOnlyList<TextRun>? baseRuns)
     {
-        Inlines.Clear();
         var line = Line;
         if (line == null)
         {
-            return;
+            text = string.Empty;
+            baseRuns = null;
+            return false;
         }
 
-        if (line.Runs == null || line.Runs.Count == 0)
-        {
-            Inlines.Add(new Run(line.Text));
-            return;
-        }
-
-        foreach (var segment in line.Runs)
-        {
-            if (segment.Text.Length == 0)
-            {
-                continue;
-            }
-
-            var run = new Run(segment.Text);
-            if (segment.Changed && ChangedBrush != null)
-            {
-                run.Background = ChangedBrush;
-            }
-
-            Inlines.Add(run);
-        }
+        text = line.Text;
+        baseRuns = line.Runs;
+        return true;
     }
 }

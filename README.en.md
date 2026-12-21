@@ -60,11 +60,13 @@ The diff engine uses Myers O(ND) with linear-space bisection. For text, each lin
   - the arrow buttons between the panes copy the current difference block to the other side (`Alt+←` / `Alt+→`), with confirmation before writing;
   - line numbers stay aligned;
   - inline word-level highlights;
+  - both panes support text selection and copying: drag to select, double-click a word, triple-click a line, Shift+click to extend, `Ctrl+A` to select all and `Ctrl+C` to copy; right-click inside a selection for Copy, Select all or Find;
+  - each pane has its own search bar: click the search button in the pane header or press `Ctrl+F`, and matches highlight as you type with the current match selected; `Enter` / `Shift+Enter` or `F3` / `Shift+F3` wrap through matches;
   - ignore whitespace and ignore case;
   - F7 / Shift+F7 cycle through differences;
-  - press Esc to close the file comparison window;
+  - Esc closes an open search bar first; with no search bar open it closes the file comparison window;
   - encoding detection for UTF-8 (with or without BOM), UTF-16, GB18030 and more.
-- Binary files (including a binary file compared with a text file) open in a read-only hexadecimal view: 16 bytes per row with file offsets, ASCII preview and per-byte highlights on each side. Files larger than 4 MB preview the area around the first difference.
+- Binary files (including a binary file compared with a text file) open in a read-only hexadecimal view: 16 bytes per row with file offsets, ASCII preview and per-byte highlights on each side. Files larger than 4 MB preview the area around the first difference. Hex text can also be selected, copied and searched.
 - Native Windows context menus for files and folders in both the folder and file comparison views (Open, Open with, Copy, Properties and so on).
 - Path input and drag-and-drop; a recent-folder dropdown on each side with separate histories.
 - Selecting or dropping a folder does not start a scan. Click Compare (or press F5 / Enter) to begin.
@@ -156,13 +158,18 @@ File comparison window:
 | Shortcut | Action |
 | --- | --- |
 | `F5` | Compare again |
+| `Ctrl+F` | Open the search bar on the active side (`Enter` / `Shift+Enter` navigate matches) |
+| `F3` / `Shift+F3` | Next / previous search match (wraps around) |
 | `F7` | Next difference (wraps to the first at the end) |
 | `Shift+F7` | Previous difference (wraps to the last at the start) |
 | `Alt+↓` / `Alt+↑` | Next / previous difference (wraps around) |
 | `Alt+←` / `Alt+→` | Copy the current difference block to the left / right |
+| `Ctrl+A` | Select all text on the active side |
+| `Ctrl+C` | Copy the selected text on the active side |
+| Double-click / triple-click | Select the current word / current line |
 | `Ctrl+1` / `Ctrl+2` | Choose the left / right file |
 | `Ctrl+Shift+S` | Swap sides |
-| `Esc` | Close the file comparison window |
+| `Esc` | Close an open search bar first; otherwise close the file comparison window |
 
 ## Running
 
@@ -201,7 +208,7 @@ dotnet build .\SideCompare.slnx -c Release
 dotnet run --project .\tests\DiffTests\DiffTests.csproj -c Release
 ```
 
-Tests cover additions, deletions and modifications, empty files, missing trailing newlines, ignoring whitespace/case, word-level and CJK diffs, randomized files, duplicate lines, 40k-line performance, GBK encoding detection, folder states, content decision rules, type mismatches, case-insensitive pairing and more.
+Tests cover additions, deletions and modifications, empty files, missing trailing newlines, ignoring whitespace/case, word-level and CJK diffs, randomized files, duplicate lines, 40k-line performance, GBK encoding detection, text search, selection and multi-line copy, layered line highlights, hex display text, folder states, content decision rules, type mismatches, case-insensitive pairing and more.
 
 Publish a single-file build:
 
@@ -244,7 +251,7 @@ side-compare/
 
 ## Known limitations
 
-- The binary hex view is read-only; copying or editing bytes is not supported yet. Files larger than 4 MB only preview the area around the first difference.
+- The binary hex view is read-only; editing or copying raw bytes is not supported yet (the displayed hex / ASCII text can be selected and copied). Files larger than 4 MB only preview the area around the first difference.
 - Binary detection uses NUL bytes and the ratio of control characters in the first 8 KB, so BOM-less UTF-16 or text with many control characters can be misclassified.
 - The file comparison window loads at most 256 MB per file and shows a message above that limit.
 - Symbolic links, directory junctions and other reparse points are not followed, avoiding cycles.

@@ -48,6 +48,10 @@ internal static class Program
         Run("compare type groups", CompareTypeGroups);
         Run("directory history", DirectoryHistory);
         Run("hex colors", HexColors);
+        Run("text search matches", TextSearchMatches);
+        Run("text selection and copy", TextSelectionAndCopy);
+        Run("line highlight layers", LineHighlightLayers);
+        Run("hex display text", HexDisplayText);
 
         Console.WriteLine();
         Console.WriteLine(_failures == 0
@@ -279,6 +283,160 @@ internal static class Program
         Check(loaded.EncodingName.Contains("GB"), $"gb18030 detected ({loaded.EncodingName})");
         Check(loaded.Lines.Length == 2 && loaded.Lines[0] == "中文内容", "gb18030 text decoded");
         File.Delete(path);
+    }
+
+    private static void TextSearchMatches()
+    {
+        var spans = TextMatchFinder.FindAll("Alpha alpha ALPHA", "alpha");
+        Check(spans.Count == 3, $"three case-insensitive matches (got {spans.Count})");
+        Check(spans[0] == new TextSpan(0, 5), "first match starts at 0");
+        Check(spans[1] == new TextSpan(6, 5), "second match starts at 6");
+        Check(spans[2] == new TextSpan(12, 5), "third match starts at 12");
+
+        var nonOverlapping = TextMatchFinder.FindAll("aaaa", "aa");
+        Check(nonOverlapping.Count == 2, "matches do not overlap");
+        Check(nonOverlapping[0] == new TextSpan(0, 2) && nonOverlapping[1] == new TextSpan(2, 2),
+            "non-overlapping positions");
+
+        Check(TextMatchFinder.FindAll("abc", "").Count == 0, "empty query has no matches");
+        Check(TextMatchFinder.FindAll(null, "a").Count == 0, "null text has no matches");
+
+        var cjk = TextMatchFinder.FindAll("订单服务订单", "订单");
+        Check(cjk.Count == 2 && cjk[1] == new TextSpan(4, 2), "CJK search positions");
+    }
+
+    private static void TextSelectionAndCopy()
+    {
+        string?[] lines = ["012345", null, "abcdef", "", "xyz"];
+        string? Line(int row) => row >= 0 && row < lines.Length ? lines[row] : null;
+        string nl = Environment.NewLine;
+
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 0, 2, 2, 3) == "2345" + nl + "abc",
+            "multi-row selection skips filler rows");
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 0, 0, 0, 6) == "012345",
+            "single-line selection");
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 1, 0, 2, 1) == "a",
+            "selection starting on a filler row");
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 2, 0, 3, 0) == "abcdef",
+            "selection ends at start of next row without trailing newline");
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 3, 0, 4, 3) == nl + "xyz",
+            "empty line preserved inside selection");
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 4, 1, 4, 2) == "y",
+            "partial last row");
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 2, 6, 2, 6) == "",
+            "empty selection copies nothing");
+        Check(TextSelectionHelper.BuildSelectionText(5, Line, 2, 3, 2, 1) == "bc",
+            "reversed endpoints normalize");
+
+        Check(TextSelectionHelper.FindWordRange("foo_bar baz", 2) == (0, 7), "word range with underscore");
+        Check(TextSelectionHelper.FindWordRange("foo bar", 3) == (3, 1), "whitespace range");
+        Check(TextSelectionHelper.FindWordRange("a.b", 1) == (1, 1), "punctuation range");
+        Check(TextSelectionHelper.FindWordRange("订单服务", 1) == (0, 4), "CJK word range");
+    }
+
+    private static void LineHighlightLayers()
+    {
+        var baseRuns = new[] { new TextRun("abc", false), new TextRun("def", true) };
+        var search = new[] { new TextSpan(1, 3) };
+        var runs = LineHighlightBuilder.Build("abcdef", baseRuns, search, new TextSpan(2, 2), 4, 6);
+        Check(string.Concat(runs.Select(run => run.Text)) == "abcdef", "highlight keeps full text");
+        Check(KindAt(runs, 0) == HighlightKind.None, "unhighlighted char");
+        Check(KindAt(runs, 1) == HighlightKind.Search, "search highlight");
+        Check(KindAt(runs, 2) == HighlightKind.CurrentSearch, "current search overrides search");
+        Check(KindAt(runs, 3) == HighlightKind.CurrentSearch, "current search range end");
+        Check(KindAt(runs, 4) == HighlightKind.Selection, "selection overrides current search");
+        Check(KindAt(runs, 5) == HighlightKind.Selection, "selection range end");
+        Check(!ChangedAt(runs, 2) && ChangedAt(runs, 3), "changed flag preserved under highlights");
+
+        var overlap = LineHighlightBuilder.Build("abcdef", null, null, new TextSpan(1, 3), 2, 5);
+        Check(KindAt(overlap, 2) == HighlightKind.CurrentSearch,
+            "current search wins where it overlaps selection");
+        Check(KindAt(overlap, 4) == HighlightKind.Selection,
+            "selection remains outside current search");
+
+        var plain = LineHighlightBuilder.Build("hello", null, null, null, -1, -1);
+        Check(plain.Count == 1 && plain[0] == new StyledTextRun("hello", false, HighlightKind.None),
+            "plain text collapses into one run");
+        Check(LineHighlightBuilder.Build("", null, null, null, 0, 0).Count == 0, "empty line has no runs");
+
+        var clamped = LineHighlightBuilder.Build("abc", null, null, null, 1, 99);
+        Check(KindAt(clamped, 0) == HighlightKind.None
+            && KindAt(clamped, 1) == HighlightKind.Selection
+            && KindAt(clamped, 2) == HighlightKind.Selection,
+            "selection offsets clamp to line length");
+    }
+
+    private static void HexDisplayText()
+    {
+        byte[] leftBytes = Enumerable.Range(0, 16).Select(value => (byte)value).ToArray();
+        byte[] rightBytes = (byte[])leftBytes.Clone();
+        rightBytes[2] = 0xFE;
+        rightBytes[15] = 0x41;
+
+        var diff = BinaryDiffer.Build(leftBytes, rightBytes);
+        var row = diff.Rows.First(candidate => candidate.Kind == RowKind.Changed);
+        var left = HexTextBuilder.Build(row.Left);
+        Check(left.Text.Length == 66, $"hex line length is 66 (got {left.Text.Length})");
+        Check(left.Text[..50] == "00 01 02 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 0F  ",
+            "hex columns match display layout");
+        Check(left.Text[50..] == "................", "non-printable ASCII placeholders");
+        Check(string.Concat(left.Runs.Select(run => run.Text)) == left.Text, "hex runs cover the full line");
+
+        var changed = new List<int>();
+        int cursor = 0;
+        foreach (var run in left.Runs)
+        {
+            if (run.Changed)
+            {
+                for (int i = 0; i < run.Text.Length; i++)
+                {
+                    changed.Add(cursor + i);
+                }
+            }
+
+            cursor += run.Text.Length;
+        }
+
+        Check(changed.SequenceEqual(new[] { 6, 7, 46, 47, 52, 65 }),
+            $"changed hex characters (got {string.Join(",", changed)})");
+
+        var right = HexTextBuilder.Build(row.Right);
+        Check(right.Text[..50] == "00 01 FE 03 04 05 06 07  08 09 0A 0B 0C 0D 0E 41  ",
+            "right hex columns");
+        Check(right.Text[65] == 'A', "printable ASCII preview");
+        Check(HexTextBuilder.GetDisplayText(null) == "", "null hex line has no text");
+    }
+
+    private static HighlightKind KindAt(IReadOnlyList<StyledTextRun> runs, int index)
+    {
+        int cursor = 0;
+        foreach (var run in runs)
+        {
+            if (index < cursor + run.Text.Length)
+            {
+                return run.Highlight;
+            }
+
+            cursor += run.Text.Length;
+        }
+
+        return HighlightKind.None;
+    }
+
+    private static bool ChangedAt(IReadOnlyList<StyledTextRun> runs, int index)
+    {
+        int cursor = 0;
+        foreach (var run in runs)
+        {
+            if (index < cursor + run.Text.Length)
+            {
+                return run.Changed;
+            }
+
+            cursor += run.Text.Length;
+        }
+
+        return false;
     }
 
     private static void BinaryByteDiff()
