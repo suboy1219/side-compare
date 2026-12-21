@@ -55,11 +55,14 @@ The diff engine uses Myers O(ND) with linear-space bisection. For text, each lin
 - Double-click a file present on both sides (or select it and press Enter) to open the line diff:
   - jumps to the first difference on open;
   - colored ticks on both scrollbars mark every difference;
+  - the toolbar shows the current difference index / total and updates the active difference, selected row and copy buttons as you scroll or select a difference row;
+  - Previous / Next difference navigation wraps around at the first and last differences;
   - the arrow buttons between the panes copy the current difference block to the other side (`Alt+←` / `Alt+→`), with confirmation before writing;
   - line numbers stay aligned;
   - inline word-level highlights;
   - ignore whitespace and ignore case;
-  - F7 / Shift+F7 jump between differences;
+  - F7 / Shift+F7 cycle through differences;
+  - press Esc to close the file comparison window;
   - encoding detection for UTF-8 (with or without BOM), UTF-16, GB18030 and more.
 - Binary files (including a binary file compared with a text file) open in a read-only hexadecimal view: 16 bytes per row with file offsets, ASCII preview and per-byte highlights on each side. Files larger than 4 MB preview the area around the first difference.
 - Native Windows context menus for files and folders in both the folder and file comparison views (Open, Open with, Copy, Properties and so on).
@@ -153,12 +156,13 @@ File comparison window:
 | Shortcut | Action |
 | --- | --- |
 | `F5` | Compare again |
-| `F7` | Next difference |
-| `Shift+F7` | Previous difference |
-| `Alt+↓` / `Alt+↑` | Next / previous difference |
+| `F7` | Next difference (wraps to the first at the end) |
+| `Shift+F7` | Previous difference (wraps to the last at the start) |
+| `Alt+↓` / `Alt+↑` | Next / previous difference (wraps around) |
 | `Alt+←` / `Alt+→` | Copy the current difference block to the left / right |
 | `Ctrl+1` / `Ctrl+2` | Choose the left / right file |
 | `Ctrl+Shift+S` | Swap sides |
+| `Esc` | Close the file comparison window |
 
 ## Running
 
@@ -174,7 +178,7 @@ Pick the left and right folders, then click Compare to start scanning. You can a
 .\publish\SideCompare.exe D:\path\left D:\path\right
 ```
 
-Passing two files opens the file comparison window directly:
+Passing two files opens the file comparison window maximized:
 
 ```powershell
 .\publish\SideCompare.exe .\samples\OrderService.left.cs .\samples\OrderService.right.cs
@@ -232,7 +236,7 @@ side-compare/
 
 ## Privacy
 
-- The app runs entirely locally. It makes no network requests and has no accounts, telemetry or upload logic.
+- Folder scanning and comparison run locally, with no account, telemetry or upload logic. The app contacts the GitHub API only when you explicitly choose Help → Check for updates.
 - Settings, recent folder history and custom rules are stored locally in `%APPDATA%\SideCompare\settings.json` and are never uploaded.
 - Folder scanning and comparison are read-only by default. Files are written to the other side only after you click a copy arrow in the file comparison window and confirm.
 - Every screenshot in this repository uses the demo data under `samples/` or synthetic demo data, with the synthetic path `D:\SideCompareDemo`. They contain no real project names, user names or other personal information.

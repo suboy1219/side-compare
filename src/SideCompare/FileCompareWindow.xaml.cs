@@ -18,6 +18,7 @@ namespace SideCompare;
 public partial class FileCompareWindow : Window
 {
     private const double DiffRowHeight = 20;
+    private const double CurrentHunkAnchorRatio = 0.34;
 
     private readonly MainViewModel _vm = new();
     private DiffResult? _diff;
@@ -734,7 +735,7 @@ public partial class FileCompareWindow : Window
         int next = _currentHunk < 0
             ? (delta > 0 ? 0 : count - 1)
             : _currentHunk + delta;
-        next = Math.Clamp(next, 0, count - 1);
+        next = ((next % count) + count) % count;
 
         GoToHunk(next, focusList: true);
     }
@@ -804,7 +805,7 @@ public partial class FileCompareWindow : Window
             try
             {
                 Point position = container.TransformToAncestor(left).Transform(new Point(0, 0));
-                double target = left.VerticalOffset + position.Y - left.ViewportHeight * 0.34;
+                double target = left.VerticalOffset + position.Y - left.ViewportHeight * CurrentHunkAnchorRatio;
                 offset = Math.Clamp(target, 0, left.ScrollableHeight);
             }
             catch (InvalidOperationException)
@@ -890,6 +891,82 @@ public partial class FileCompareWindow : Window
         }
     }
 
+    private void UpdateCurrentHunkFromScroll(ScrollViewer scroll)
+    {
+        if (HunkCount == 0 || RowCount == 0 || scroll.ViewportHeight <= 0)
+        {
+            return;
+        }
+
+        int firstRow = Math.Clamp((int)Math.Floor(scroll.VerticalOffset / DiffRowHeight), 0, RowCount - 1);
+        int lastRow = Math.Clamp(
+            (int)Math.Floor((scroll.VerticalOffset + scroll.ViewportHeight - 1) / DiffRowHeight),
+            0,
+            RowCount - 1);
+        double anchor = (scroll.VerticalOffset + scroll.ViewportHeight * CurrentHunkAnchorRatio) / DiffRowHeight;
+        int anchorRow = Math.Clamp((int)Math.Floor(anchor), 0, RowCount - 1);
+
+        int hunk = HunkIndexAt(anchorRow);
+        if (hunk < 0)
+        {
+            int upHunk = -1;
+            double upDistance = double.MaxValue;
+            for (int row = anchorRow - 1; row >= firstRow; row--)
+            {
+                int candidate = HunkIndexAt(row);
+                if (candidate >= 0)
+                {
+                    upHunk = candidate;
+                    upDistance = anchor - row;
+                    break;
+                }
+            }
+
+            int downHunk = -1;
+            double downDistance = double.MaxValue;
+            for (int row = anchorRow + 1; row <= lastRow; row++)
+            {
+                int candidate = HunkIndexAt(row);
+                if (candidate >= 0)
+                {
+                    downHunk = candidate;
+                    downDistance = row - anchor;
+                    break;
+                }
+            }
+
+            if (upHunk >= 0 && upDistance <= downDistance)
+            {
+                hunk = upHunk;
+            }
+            else if (downHunk >= 0)
+            {
+                hunk = downHunk;
+            }
+        }
+
+        if (hunk < 0 || hunk == _currentHunk)
+        {
+            return;
+        }
+
+        _currentHunk = hunk;
+        _vm.HunkText = $"{hunk + 1} / {HunkCount}";
+        int startRow = HunkStartAt(hunk);
+        _syncingSelection = true;
+        try
+        {
+            LeftList.SelectedIndex = startRow;
+            RightList.SelectedIndex = startRow;
+        }
+        finally
+        {
+            _syncingSelection = false;
+        }
+
+        PositionHunkActions();
+    }
+
     private void List_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
         if (sender is not ListBox source)
@@ -920,20 +997,20 @@ public partial class FileCompareWindow : Window
             return;
         }
 
-        if (Math.Abs(sourceScroll.VerticalOffset - targetScroll.VerticalOffset) < 0.5)
+        if (Math.Abs(sourceScroll.VerticalOffset - targetScroll.VerticalOffset) >= 0.5)
         {
-            return;
+            _syncingScroll = true;
+            try
+            {
+                targetScroll.ScrollToVerticalOffset(sourceScroll.VerticalOffset);
+            }
+            finally
+            {
+                _syncingScroll = false;
+            }
         }
 
-        _syncingScroll = true;
-        try
-        {
-            targetScroll.ScrollToVerticalOffset(sourceScroll.VerticalOffset);
-        }
-        finally
-        {
-            _syncingScroll = false;
-        }
+        UpdateCurrentHunkFromScroll(sourceScroll);
     }
 
     private static ScrollViewer? FindScrollViewer(DependencyObject root)
@@ -967,6 +1044,13 @@ public partial class FileCompareWindow : Window
 
     private void Window_KeyDown(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape)
+        {
+            e.Handled = true;
+            Close();
+            return;
+        }
+
         ModifierKeys modifiers = Keyboard.Modifiers;
 
         if (e.Key == Key.F5)

@@ -293,6 +293,14 @@
                             <TextBlock Text="上一处" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
+                    <Border Background="{DynamicResource SegmentBgBrush}" CornerRadius="5" Padding="8,3"
+                            Margin="4,0" VerticalAlignment="Center"
+                            ToolTip="当前差异索引 / 差异总数"
+                            Visibility="{Binding HunkText, Converter={StaticResource EmptyStringToCollapsed}}">
+                        <TextBlock Text="{Binding HunkText}" FontSize="11.5"
+                                   Foreground="{DynamicResource MutedBrush}"
+                                   MinWidth="34" TextAlignment="Center"/>
+                    </Border>
                     <Button Style="{StaticResource ToolButton}" Click="NextDiff_Click"
                             ToolTip="下一处差异 (F7)">
                         <StackPanel Orientation="Horizontal">

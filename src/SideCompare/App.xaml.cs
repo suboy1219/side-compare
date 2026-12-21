@@ -18,7 +18,10 @@ public partial class App : Application
 
         if (first != null && second != null && File.Exists(first) && File.Exists(second))
         {
-            window = new FileCompareWindow(first, second);
+            window = new FileCompareWindow(first, second)
+            {
+                WindowState = WindowState.Maximized
+            };
         }
         else if (first != null && Directory.Exists(first))
         {
