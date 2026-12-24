@@ -24,6 +24,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _isBusy;
     private bool _hasDiff;
     private bool _isHexMode;
+    private bool _leftDirty;
+    private bool _rightDirty;
     private bool _ignoreWhitespace;
     private bool _ignoreCase;
 
@@ -157,6 +159,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public bool IsTextMode => !_isHexMode;
+
+    public bool LeftDirty
+    {
+        get => _leftDirty;
+        set => Set(ref _leftDirty, value);
+    }
+
+    public bool RightDirty
+    {
+        get => _rightDirty;
+        set => Set(ref _rightDirty, value);
+    }
 
     public bool CanCopy => _hasDiff && !_isBusy && !_isHexMode;
 

@@ -32,6 +32,9 @@ public partial class FileCompareWindow : Window
     private bool _syncingScroll;
     private bool _syncingSelection;
     private bool _resetPending;
+    private bool _forceClosing;
+    private string _loadedLeftPath = string.Empty;
+    private string _loadedRightPath = string.Empty;
     private StatusTone _statusTone = StatusTone.Neutral;
 
     public FileCompareWindow()
@@ -42,6 +45,16 @@ public partial class FileCompareWindow : Window
     public FileCompareWindow(string? leftPath, string? rightPath)
     {
         InitializeComponent();
+        LeftEditor.IsReadOnly = true;
+        RightEditor.IsReadOnly = true;
+        _rediffTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(220) };
+        _rediffTimer.Tick += RediffTimer_Tick;
+        LeftEditor.DocumentChanged += (_, _) => OnEditorDocumentChanged(true);
+        RightEditor.DocumentChanged += (_, _) => OnEditorDocumentChanged(false);
+        LeftEditor.ViewChanged += (_, _) => OnEditorViewChanged(true);
+        RightEditor.ViewChanged += (_, _) => OnEditorViewChanged(false);
+        LeftEditor.EditorGotFocus += (_, _) => _activeSideIsLeft = true;
+        RightEditor.EditorGotFocus += (_, _) => _activeSideIsLeft = false;
         ColorTheme.AttachWindow(this);
         ColorTheme.ThemeChanged += OnThemeChanged;
         LeftList.ItemContainerGenerator.StatusChanged += ItemContainerGenerator_StatusChanged;
@@ -93,7 +106,7 @@ public partial class FileCompareWindow : Window
         return _hexDiff != null ? _hexDiff.Rows[row].Kind : _diff!.Rows[row].Kind;
     }
 
-    private async Task CompareAsync()
+    private async Task CompareAsync(bool reloadFromDisk = true)
     {
         string left = _vm.LeftPath.Trim();
         string right = _vm.RightPath.Trim();
@@ -103,8 +116,17 @@ public partial class FileCompareWindow : Window
             return;
         }
 
+        if (!reloadFromDisk)
+        {
+            await RecompareEditedTextAsync();
+            return;
+        }
+
+        _rediffTimer.Stop();
         _cts?.Cancel();
         _cts?.Dispose();
+        LeftEditor.IsReadOnly = true;
+        RightEditor.IsReadOnly = true;
         var cts = new CancellationTokenSource();
         _cts = cts;
 
@@ -135,6 +157,7 @@ public partial class FileCompareWindow : Window
         catch (Exception ex)
         {
             SetStatus("对比失败：" + ex.Message, StatusTone.Error);
+            UpdateEditorReadOnlyState();
         }
         finally
         {
@@ -147,31 +170,80 @@ public partial class FileCompareWindow : Window
 
     private void ApplyOutcome(CompareOutcome outcome)
     {
+        _rediffTimer.Stop();
         HunkActions.Visibility = Visibility.Collapsed;
         _diff = outcome.Diff;
         _hexDiff = outcome.BinaryDiff;
         _leftFile = outcome.Left;
         _rightFile = outcome.Right;
+        _loadedLeftPath = _vm.LeftPath.Trim();
+        _loadedRightPath = _vm.RightPath.Trim();
         _currentHunk = -1;
+        _pendingHunk = -1;
+        _leftDirty = false;
+        _rightDirty = false;
         _vm.IsHexMode = _hexDiff != null;
-        IReadOnlyList<object> rows = Array.Empty<object>();
+        UpdateEditorReadOnlyState();
         if (_hexDiff != null)
         {
-            rows = _hexDiff.Rows;
+            _suppressEditorEvents = true;
+            try
+            {
+                LeftEditor.SetText(string.Empty);
+                RightEditor.SetText(string.Empty);
+            }
+            finally
+            {
+                _suppressEditorEvents = false;
+            }
+
+            _leftSavedText = string.Empty;
+            _rightSavedText = string.Empty;
+            _leftLayout = null;
+            _rightLayout = null;
+            _leftToRightLine = Array.Empty<int>();
+            _rightToLeftLine = Array.Empty<int>();
+            _vm.Rows = _hexDiff.Rows;
+            PrepareTextStateForCompare(_hexDiff.Rows);
+            _vm.HasDiff = outcome.Error == null && HunkCount > 0;
         }
-        else if (_diff != null)
+        else
         {
-            rows = _diff.Rows;
+            _suppressEditorEvents = true;
+            try
+            {
+                LeftEditor.SetText(outcome.Left.Error == null
+                    ? TextFileLines.NormalizeEditorText(outcome.Left.Text)
+                    : string.Empty);
+                RightEditor.SetText(outcome.Right.Error == null
+                    ? TextFileLines.NormalizeEditorText(outcome.Right.Text)
+                    : string.Empty);
+            }
+            finally
+            {
+                _suppressEditorEvents = false;
+            }
+
+            _leftSavedText = LeftEditor.Text;
+            _rightSavedText = RightEditor.Text;
+            PrepareTextStateForCompare(Array.Empty<object>());
+            if (_diff != null)
+            {
+                ApplyTextDiffPresentation(_diff, resetNavigation: true);
+            }
+            else
+            {
+                _leftLayout = null;
+                _rightLayout = null;
+                _vm.Rows = Array.Empty<object>();
+                _vm.HasDiff = false;
+                BuildDiffMarkers();
+            }
         }
 
-        _vm.Rows = rows;
-        PrepareTextStateForCompare(rows);
-        _vm.HasDiff = outcome.Error == null && HunkCount > 0;
-
-        _vm.LeftTitle = outcome.Left.Path.Length > 0 ? outcome.Left.FileName : "未选择文件";
-        _vm.RightTitle = outcome.Right.Path.Length > 0 ? outcome.Right.FileName : "未选择文件";
         _vm.LeftMeta = BuildMeta(outcome.Left, _hexDiff, isLeft: true);
         _vm.RightMeta = BuildMeta(outcome.Right, _hexDiff, isLeft: false);
+        UpdateDirtyPresentation();
 
         _vm.ShowLeftNotice = outcome.Left.Error != null;
         _vm.LeftNotice = outcome.Left.Error ?? string.Empty;
@@ -211,6 +283,7 @@ public partial class FileCompareWindow : Window
 
         LeftList.SelectedIndex = -1;
         RightList.SelectedIndex = -1;
+        _editVersion++;
         _resetPending = true;
         Dispatcher.BeginInvoke(DispatcherPriority.Background, new Action(ResetScroll));
     }
@@ -244,11 +317,48 @@ public partial class FileCompareWindow : Window
         _vm.HunkText = $"0 / {hex.HunkCount}";
     }
 
+    private void UpdateEditorReadOnlyState()
+    {
+        LeftEditor.IsReadOnly = _vm.IsHexMode
+            || _leftFile == null
+            || _leftFile.Error != null
+            || _leftFile.Path.Length == 0;
+        RightEditor.IsReadOnly = _vm.IsHexMode
+            || _rightFile == null
+            || _rightFile.Error != null
+            || _rightFile.Path.Length == 0;
+    }
+
     private static string FormatOffset(long value) => value.ToString("X8");
 
     private void ResetScroll()
     {
         _resetPending = false;
+
+        if (!_vm.IsHexMode)
+        {
+            if (HunkCount > 0)
+            {
+                int target = _pendingHunk >= 0
+                    ? Math.Min(_pendingHunk, HunkCount - 1)
+                    : 0;
+                _pendingHunk = -1;
+                GoToHunk(target, focusList: false);
+                SchedulePostResetRefresh();
+                return;
+            }
+
+            _pendingHunk = -1;
+            HunkActions.Visibility = Visibility.Collapsed;
+            _syncingEditorScroll = true;
+            LeftEditor.ScrollToTop();
+            RightEditor.ScrollToTop();
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => _syncingEditorScroll = false));
+            BuildDiffMarkers();
+            PositionHunkActions();
+            SchedulePostResetRefresh();
+            return;
+        }
 
         if (HunkCount > 0)
         {
@@ -295,9 +405,15 @@ public partial class FileCompareWindow : Window
 
     private void PositionHunkActions()
     {
-        if (_vm.IsHexMode || _currentHunk < 0 || _currentHunk >= HunkCount || _vm.IsBusy)
+        if (_currentHunk < 0 || _currentHunk >= HunkCount || _vm.IsBusy)
         {
             HunkActions.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        if (!_vm.IsHexMode)
+        {
+            PositionEditorHunkActions();
             return;
         }
 
@@ -347,12 +463,76 @@ public partial class FileCompareWindow : Window
         }
     }
 
+    private void PositionEditorHunkActions()
+    {
+        bool sideLeft = _activeSideIsLeft;
+        DiffSideLayout? layout = sideLeft ? _leftLayout : _rightLayout;
+        if (layout == null || _currentHunk < 0 || _currentHunk >= layout.HunkRanges.Length)
+        {
+            HunkActions.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        DiffHunkLineRange range = layout.HunkRanges[_currentHunk];
+        if (!range.HasLine)
+        {
+            sideLeft = !sideLeft;
+            layout = sideLeft ? _leftLayout : _rightLayout;
+            if (layout == null || _currentHunk >= layout.HunkRanges.Length)
+            {
+                HunkActions.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            range = layout.HunkRanges[_currentHunk];
+        }
+
+        DiffEditor editor = GetEditor(sideLeft);
+        int line = ClampRangeStart(range, editor);
+        if (!editor.TryGetLineViewportTop(line, out double lineTop))
+        {
+            HunkActions.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        try
+        {
+            Point editorInWindow = editor.TranslatePoint(new Point(0, 0), this);
+            Point layerInWindow = HunkActionLayer.TranslatePoint(new Point(0, 0), this);
+            HunkActions.Visibility = Visibility.Visible;
+            HunkActions.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double height = HunkActions.DesiredSize.Height;
+            double viewportTop = editorInWindow.Y - layerInWindow.Y;
+            double top = editorInWindow.Y + lineTop - layerInWindow.Y + (editor.LineHeight - height) / 2;
+            double minTop = viewportTop;
+            double maxTop = viewportTop + editor.ScrollViewportHeight - height;
+            if (maxTop < minTop)
+            {
+                HunkActions.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            Canvas.SetTop(HunkActions, Math.Clamp(top, minTop, maxTop));
+            Canvas.SetLeft(HunkActions, Math.Max(0, (HunkActionLayer.ActualWidth - HunkActions.Width) / 2));
+        }
+        catch (InvalidOperationException)
+        {
+            HunkActions.Visibility = Visibility.Collapsed;
+        }
+    }
+
     private void BuildDiffMarkers()
     {
         LeftDiffOverview.Children.Clear();
         RightDiffOverview.Children.Clear();
         if (HunkCount == 0)
         {
+            return;
+        }
+
+        if (!_vm.IsHexMode)
+        {
+            BuildEditorDiffMarkers();
             return;
         }
 
@@ -402,6 +582,64 @@ public partial class FileCompareWindow : Window
             Brush brush = MarkerBrushFor(DescribeHunk(start, end));
             AddMarker(LeftDiffOverview, top, markerHeight, brush);
             AddMarker(RightDiffOverview, top, markerHeight, brush);
+        }
+    }
+
+    private void BuildEditorDiffMarkers()
+    {
+        const double inset = 17;
+        for (int side = 0; side < 2; side++)
+        {
+            bool left = side == 0;
+            Canvas canvas = left ? LeftDiffOverview : RightDiffOverview;
+            DiffEditor editor = GetEditor(left);
+            DiffSideLayout? layout = left ? _leftLayout : _rightLayout;
+            double height = canvas.ActualHeight;
+            double trackHeight = height - inset * 2;
+            if (layout == null
+                || trackHeight <= 0
+                || editor.ScrollExtentHeight <= editor.ScrollViewportHeight + 0.5)
+            {
+                continue;
+            }
+
+            double lineHeight = editor.LineHeight;
+            double extent = Math.Max(editor.ScrollExtentHeight, editor.DisplayLineCount * lineHeight);
+            if (extent <= 0)
+            {
+                continue;
+            }
+
+            double scale = trackHeight / extent;
+            int count = Math.Min(HunkCount, layout.HunkRanges.Length);
+            for (int i = 0; i < count; i++)
+            {
+                int start = HunkStartAt(i);
+                int end = start + 1;
+                while (end < RowCount && HunkIndexAt(end) == i)
+                {
+                    end++;
+                }
+
+                if (end <= start)
+                {
+                    continue;
+                }
+
+                DiffHunkLineRange range = layout.HunkRanges[i];
+                int startLine = Math.Clamp(range.Start, 0, layout.LineCount);
+                double top = inset + startLine * lineHeight * scale;
+                double markerHeight = range.HasLine
+                    ? Math.Max(3, Math.Max(1, range.End - range.Start) * lineHeight * scale)
+                    : 3;
+                markerHeight = Math.Min(markerHeight, height - inset - top);
+                if (top >= height - inset || markerHeight <= 0)
+                {
+                    continue;
+                }
+
+                AddMarker(canvas, top, markerHeight, MarkerBrushFor(DescribeHunk(start, end)));
+            }
         }
     }
 
@@ -513,6 +751,8 @@ public partial class FileCompareWindow : Window
     {
         SyncThemeButtons();
         _vm.StatusColor = ColorTheme.GetStatusBrush(_statusTone);
+        LeftEditor.RefreshTheme();
+        RightEditor.RefreshTheme();
         BuildDiffMarkers();
         HighlightTextBlock.InvalidateAppearance();
         RefreshVisibleHighlights(true, force: true);
@@ -527,21 +767,31 @@ public partial class FileCompareWindow : Window
 
     private async void BrowseLeft_Click(object sender, RoutedEventArgs e)
     {
+        if (!ConfirmLeaveFiles())
+        {
+            return;
+        }
+
         string? path = PickFile("选择左侧文件", _vm.LeftPath);
         if (path != null)
         {
             _vm.LeftPath = path;
-            await CompareAsync();
+            await CompareAsync(reloadFromDisk: true);
         }
     }
 
     private async void BrowseRight_Click(object sender, RoutedEventArgs e)
     {
+        if (!ConfirmLeaveFiles())
+        {
+            return;
+        }
+
         string? path = PickFile("选择右侧文件", _vm.RightPath);
         if (path != null)
         {
             _vm.RightPath = path;
-            await CompareAsync();
+            await CompareAsync(reloadFromDisk: true);
         }
     }
 
@@ -573,23 +823,61 @@ public partial class FileCompareWindow : Window
 
     private async void Compare_Click(object sender, RoutedEventArgs e)
     {
-        await CompareAsync();
+        await RequestCompareAsync();
+    }
+
+    private async Task RequestCompareAsync()
+    {
+        string left = _vm.LeftPath.Trim();
+        string right = _vm.RightPath.Trim();
+        if (left.Length == 0 || right.Length == 0)
+        {
+            SetStatus("请先选择左右两个文件", StatusTone.Neutral);
+            return;
+        }
+
+        bool sameLoadedPaths = string.Equals(left, _loadedLeftPath, StringComparison.OrdinalIgnoreCase)
+            && string.Equals(right, _loadedRightPath, StringComparison.OrdinalIgnoreCase);
+        if (!sameLoadedPaths)
+        {
+            if (!ConfirmLeaveFiles())
+            {
+                return;
+            }
+
+            await CompareAsync(reloadFromDisk: true);
+            return;
+        }
+
+        if (_leftDirty || _rightDirty)
+        {
+            await CompareAsync(reloadFromDisk: false);
+        }
+        else
+        {
+            await CompareAsync(reloadFromDisk: true);
+        }
     }
 
     private async void Option_Changed(object sender, RoutedEventArgs e)
     {
-        if (!string.IsNullOrWhiteSpace(_vm.LeftPath) && !string.IsNullOrWhiteSpace(_vm.RightPath))
+        if (!_vm.IsBusy && CanRecompareEditedText())
         {
-            await CompareAsync();
+            await RecompareEditedTextAsync();
         }
     }
 
     private async void Swap_Click(object sender, RoutedEventArgs e)
     {
+        if (!ConfirmLeaveFiles())
+        {
+            return;
+        }
+
         (_vm.LeftPath, _vm.RightPath) = (_vm.RightPath, _vm.LeftPath);
         if (!string.IsNullOrWhiteSpace(_vm.LeftPath) && !string.IsNullOrWhiteSpace(_vm.RightPath))
         {
-            await CompareAsync();
+            await CompareAsync(reloadFromDisk: true);
         }
     }
 
@@ -623,17 +911,18 @@ public partial class FileCompareWindow : Window
         }
 
         FileContent? targetFile = toRight ? _rightFile : _leftFile;
-        if (targetFile == null || targetFile.Error != null)
+        if (targetFile == null || targetFile.Error != null || targetFile.Path.Length == 0)
         {
             SetStatus("目标文件内容未加载，无法复制", StatusTone.Error);
             return;
         }
 
+        DiffEditor targetEditor = GetEditor(!toRight);
         int hunk = _currentHunk;
         HunkPatch patch;
         try
         {
-            patch = FilePatch.Build(_diff, hunk, toRight, targetFile.Lines);
+            patch = FilePatch.Build(_diff, hunk, toRight, targetEditor.GetFileLines());
         }
         catch (Exception ex)
         {
@@ -642,85 +931,59 @@ public partial class FileCompareWindow : Window
         }
 
         string targetLabel = toRight ? "右" : "左";
-        string sourceLabel = toRight ? "左" : "右";
-        string action = BuildCopyAction(sourceLabel, targetLabel, patch, targetFile.Lines.Length);
-        MessageBoxResult answer = MessageBox.Show(
-            this,
-            $"{action}。\n\n目标文件：\n{targetFile.Path}\n\n是否继续？",
-            "复制当前差异",
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Question,
-            MessageBoxResult.No);
-        if (answer != MessageBoxResult.Yes)
+        string newText = TextFileLines.Join(
+            patch.NewTargetLines,
+            targetFile.NewlineSequence,
+            targetEditor.EndsWithNewline);
+        if (TextFileLines.NormalizedEquals(newText, targetEditor.Text))
         {
-            return;
-        }
-
-        var targetInfo = new FileInfo(targetFile.Path);
-        if (!targetInfo.Exists
-            || targetInfo.Length != targetFile.SizeBytes
-            || targetInfo.LastWriteTimeUtc != targetFile.LastWriteTimeUtc)
-        {
-            SetStatus("目标文件已被其他程序修改，请重新比较后再复制", StatusTone.Warning);
+            SetStatus("目标侧已与当前差异一致", StatusTone.Neutral);
             return;
         }
 
         try
         {
-            await Task.Run(() => FileSaver.Save(targetFile, patch.NewTargetLines));
+            _suppressEditorEvents = true;
+            try
+            {
+                _rediffTimer.Stop();
+                targetEditor.ReplaceAllTextUndoable(newText, targetEditor.VerticalScrollOffset);
+            }
+            finally
+            {
+                _suppressEditorEvents = false;
+            }
         }
         catch (Exception ex)
         {
-            SetStatus("复制失败：" + ex.Message, StatusTone.Error);
+            SetStatus("无法复制：" + ex.Message, StatusTone.Error);
             return;
         }
 
+        _editVersion++;
+        _activeSideIsLeft = !toRight;
+        UpdateDirtyState(!toRight);
+        targetEditor.FocusInput();
         _pendingHunk = hunk;
-        await CompareAsync();
-        if (_diff != null)
+        SetStatus($"已复制当前差异到{targetLabel}侧编辑区 · 正在重新比较…", StatusTone.Neutral);
+        await RecompareEditedTextAsync();
+        if (_diff != null && _diff.HunkCount > 0)
         {
+            int targetHunk = Math.Min(hunk, _diff.HunkCount - 1);
+            _pendingHunk = -1;
+            GoToHunk(targetHunk, focusList: false);
             SetStatus(
-                _diff.HunkCount > 0
-                    ? $"已同步当前差异到{targetLabel}侧 · 剩余 {_diff.HunkCount} 处差异"
-                    : $"已同步当前差异到{targetLabel}侧 · 两个文件内容一致",
+                $"已复制当前差异到{targetLabel}侧编辑区 · 未保存 · 剩余 {_diff.HunkCount} 处差异",
                 StatusTone.Success);
         }
-    }
-
-    private static string BuildCopyAction(
-        string sourceLabel,
-        string targetLabel,
-        HunkPatch patch,
-        int targetLineCount)
-    {
-        if (patch.SourceLines.Count == 0)
+        else
         {
-            return $"删除{targetLabel}侧{RangeText(patch.TargetStart, patch.TargetCount)}";
+            _pendingHunk = -1;
+            _currentHunk = -1;
+            _vm.HunkText = string.Empty;
+            HunkActions.Visibility = Visibility.Collapsed;
+            SetStatus($"已复制当前差异到{targetLabel}侧编辑区 · 未保存 · 两个文件内容一致", StatusTone.Success);
         }
-
-        string sourceRange = RangeText(patch.SourceFirstLine - 1, patch.SourceLines.Count);
-        if (patch.TargetCount == 0)
-        {
-            string position = patch.TargetStart >= targetLineCount
-                ? $"{targetLabel}侧文件末尾"
-                : $"{targetLabel}侧{RangeText(patch.TargetStart, 0)}之前";
-            return $"把{sourceLabel}侧{sourceRange}插入到{position}";
-        }
-
-        string targetRange = RangeText(patch.TargetStart, patch.TargetCount);
-        return $"用{sourceLabel}侧{sourceRange}替换{targetLabel}侧{targetRange}";
-    }
-
-    private static string RangeText(int startIndex, int count)
-    {
-        if (count <= 0)
-        {
-            return $"第 {startIndex + 1} 行";
-        }
-
-        int first = startIndex + 1;
-        int last = startIndex + count;
-        return first == last ? $"第 {first} 行" : $"第 {first}–{last} 行";
     }
 
     private void PrevDiff_Click(object sender, RoutedEventArgs e)
@@ -756,6 +1019,12 @@ public partial class FileCompareWindow : Window
             return;
         }
 
+        if (!_vm.IsHexMode)
+        {
+            GoToTextHunk(index, focusList);
+            return;
+        }
+
         _currentHunk = index;
         int row = HunkStartAt(index);
         _vm.HunkText = $"{index + 1} / {HunkCount}";
@@ -777,6 +1046,38 @@ public partial class FileCompareWindow : Window
         {
             (_activeSideIsLeft ? LeftList : RightList).Focus();
         }
+    }
+
+    private void GoToTextHunk(int index, bool focusList)
+    {
+        _currentHunk = index;
+        _vm.HunkText = $"{index + 1} / {HunkCount}";
+        if (_leftLayout == null || _rightLayout == null)
+        {
+            return;
+        }
+
+        int leftLine = ClampRangeStart(_leftLayout.HunkRanges[index], LeftEditor);
+        int rightLine = ClampRangeStart(_rightLayout.HunkRanges[index], RightEditor);
+        bool activeLeft = _activeSideIsLeft;
+        DiffEditor active = GetEditor(activeLeft);
+        active.SetCaretToLine(activeLeft ? leftLine : rightLine);
+        _syncingEditorScroll = true;
+        LeftEditor.ScrollToLine(leftLine, CurrentHunkAnchorRatio);
+        RightEditor.ScrollToLine(rightLine, CurrentHunkAnchorRatio);
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() =>
+        {
+            _syncingEditorScroll = false;
+            BuildDiffMarkers();
+            PositionHunkActions();
+        }));
+
+        if (focusList)
+        {
+            active.FocusInput();
+        }
+
+        PositionHunkActions();
     }
 
     private void ScrollRowIntoView(int row)
@@ -978,6 +1279,11 @@ public partial class FileCompareWindow : Window
 
     private void List_ScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (!_vm.IsHexMode)
+        {
+            return;
+        }
+
         if (sender is not ListBox source)
         {
             return;
@@ -1053,7 +1359,7 @@ public partial class FileCompareWindow : Window
         if (e.Key == Key.Enter)
         {
             e.Handled = true;
-            _ = CompareAsync();
+            _ = RequestCompareAsync();
         }
     }
 
@@ -1081,7 +1387,7 @@ public partial class FileCompareWindow : Window
         if (e.Key == Key.F5)
         {
             e.Handled = true;
-            _ = CompareAsync();
+            _ = RequestCompareAsync();
             return;
         }
 
@@ -1131,6 +1437,13 @@ public partial class FileCompareWindow : Window
         {
             e.Handled = true;
             BrowseRight_Click(sender, e);
+            return;
+        }
+
+        if (modifiers == ModifierKeys.Control && e.Key == Key.S)
+        {
+            e.Handled = true;
+            _ = SaveActiveSideAsync();
             return;
         }
 
@@ -1208,7 +1521,7 @@ public partial class FileCompareWindow : Window
         var current = source as DependencyObject;
         while (current != null)
         {
-            if (current is TextBoxBase or ButtonBase or ScrollBar or Slider)
+            if (current is TextBoxBase or ButtonBase or ScrollBar or Slider or DiffEditor)
             {
                 return true;
             }
@@ -1246,8 +1559,13 @@ public partial class FileCompareWindow : Window
         }
 
         e.Handled = true;
+        if (!ConfirmLeaveFiles())
+        {
+            return;
+        }
+
         _vm.LeftPath = path;
-        await CompareAsync();
+        await CompareAsync(reloadFromDisk: true);
     }
 
     private async void RightPane_Drop(object sender, DragEventArgs e)
@@ -1259,8 +1577,13 @@ public partial class FileCompareWindow : Window
         }
 
         e.Handled = true;
+        if (!ConfirmLeaveFiles())
+        {
+            return;
+        }
+
         _vm.RightPath = path;
-        await CompareAsync();
+        await CompareAsync(reloadFromDisk: true);
     }
 
     private async void Window_Drop(object sender, DragEventArgs e)
@@ -1271,6 +1594,11 @@ public partial class FileCompareWindow : Window
         }
 
         e.Handled = true;
+        if (!ConfirmLeaveFiles())
+        {
+            return;
+        }
+
         if (files.Length >= 2)
         {
             _vm.LeftPath = files[0];
@@ -1285,7 +1613,7 @@ public partial class FileCompareWindow : Window
             _vm.RightPath = files[0];
         }
 
-        await CompareAsync();
+        await CompareAsync(reloadFromDisk: true);
     }
 
     private static string? GetFirstFile(DragEventArgs e)
@@ -1300,6 +1628,18 @@ public partial class FileCompareWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        if (!_forceClosing)
+        {
+            if (!ConfirmLeaveFiles())
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            _forceClosing = true;
+        }
+
+        _rediffTimer.Stop();
         _cts?.Cancel();
         ColorTheme.ThemeChanged -= OnThemeChanged;
     }

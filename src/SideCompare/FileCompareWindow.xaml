@@ -416,13 +416,18 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{Binding LeftTitle}" FontSize="12.5" FontWeight="SemiBold"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock Grid.Column="1" Text="{Binding LeftMeta}" FontSize="11.5"
                                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                            Margin="10,0,0,0"/>
-                                <Button Grid.Column="2" Style="{StaticResource ToolButton}" Width="22" Height="22"
+                                <Button Grid.Column="2" Content="保存" Style="{StaticResource ToolButton}"
+                                        Height="22" Padding="6,0" Margin="6,0,0,0" Click="SaveLeft_Click"
+                                        Visibility="{Binding LeftDirty, Converter={StaticResource BoolToVis}}"
+                                        ToolTip="保存左侧文件 (Ctrl+S)"/>
+                                <Button Grid.Column="3" Style="{StaticResource ToolButton}" Width="22" Height="22"
                                         Padding="0" Margin="6,0,-4,0" Click="LeftFind_Click"
                                         AutomationProperties.Name="在左侧查找"
                                         ToolTip="在左侧查找 (Ctrl+F)">
@@ -490,11 +495,15 @@
                     </Border>
 
                     <Grid Grid.Row="2" Background="{DynamicResource PaneBgBrush}">
+                        <ui:DiffEditor x:Name="LeftEditor" IsLeftSide="True"
+                                       Visibility="{Binding IsTextMode, Converter={StaticResource BoolToVis}}"/>
+
                         <ListBox x:Name="LeftList"
                                  ItemsSource="{Binding Rows}"
                                  ItemTemplateSelector="{StaticResource LeftRowSelector}"
                                  ItemContainerStyle="{StaticResource DiffItemStyle}"
                                  BorderThickness="0" Background="{DynamicResource PaneBgBrush}"
+                                 Visibility="{Binding IsHexMode, Converter={StaticResource BoolToVis}}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  VirtualizingPanel.IsVirtualizing="True"
@@ -614,13 +623,18 @@
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
                                 <TextBlock Text="{Binding RightTitle}" FontSize="12.5" FontWeight="SemiBold"
                                            VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock Grid.Column="1" Text="{Binding RightMeta}" FontSize="11.5"
                                            Foreground="{DynamicResource MutedBrush}" VerticalAlignment="Center"
                                            Margin="10,0,0,0"/>
-                                <Button Grid.Column="2" Style="{StaticResource ToolButton}" Width="22" Height="22"
+                                <Button Grid.Column="2" Content="保存" Style="{StaticResource ToolButton}"
+                                        Height="22" Padding="6,0" Margin="6,0,0,0" Click="SaveRight_Click"
+                                        Visibility="{Binding RightDirty, Converter={StaticResource BoolToVis}}"
+                                        ToolTip="保存右侧文件 (Ctrl+S)"/>
+                                <Button Grid.Column="3" Style="{StaticResource ToolButton}" Width="22" Height="22"
                                         Padding="0" Margin="6,0,-4,0" Click="RightFind_Click"
                                         AutomationProperties.Name="在右侧查找"
                                         ToolTip="在右侧查找 (Ctrl+F)">
@@ -688,11 +702,15 @@
                     </Border>
 
                     <Grid Grid.Row="2" Background="{DynamicResource PaneBgBrush}">
+                        <ui:DiffEditor x:Name="RightEditor"
+                                       Visibility="{Binding IsTextMode, Converter={StaticResource BoolToVis}}"/>
+
                         <ListBox x:Name="RightList"
                                  ItemsSource="{Binding Rows}"
                                  ItemTemplateSelector="{StaticResource RightRowSelector}"
                                  ItemContainerStyle="{StaticResource DiffItemStyle}"
                                  BorderThickness="0" Background="{DynamicResource PaneBgBrush}"
+                                 Visibility="{Binding IsHexMode, Converter={StaticResource BoolToVis}}"
                                  ScrollViewer.HorizontalScrollBarVisibility="Auto"
                                  ScrollViewer.VerticalScrollBarVisibility="Auto"
                                  VirtualizingPanel.IsVirtualizing="True"
@@ -753,7 +771,7 @@
                             VerticalAlignment="Center">
                     <TextBlock Text="{Binding HunkText}" FontSize="12" Foreground="{DynamicResource MutedBrush}"
                                Margin="0,0,16,0"/>
-                    <TextBlock Text="拖动选择 · Ctrl+C 复制 · Ctrl+F 查找 · F3 下一匹配 · F7 下一差异 · Alt+←/→ 复制 · F5 重新比较"
+                    <TextBlock Text="可直接编辑 · Ctrl+A 全选 · Ctrl+F 查找 · F7 下一差异 · Ctrl+S 保存 · Alt+←/→ 复制差异 · F5 重新比较"
                                FontSize="11.5" Foreground="{DynamicResource FaintBrush}"
                                Visibility="{Binding IsTextMode, Converter={StaticResource BoolToVis}}"/>
                     <TextBlock Text="可选中复制 · Ctrl+F 查找 · F3 下一匹配 · F7 下一差异 · F5 重新比较"

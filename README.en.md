@@ -55,12 +55,13 @@ The diff engine uses Myers O(ND) with linear-space bisection. For text, each lin
 - Double-click a file present on both sides (or select it and press Enter) to open the line diff:
   - jumps to the first difference on open;
   - colored ticks on both scrollbars mark every difference;
-  - the toolbar shows the current difference index / total and updates the active difference, selected row and copy buttons as you scroll or select a difference row;
+  - the toolbar shows the current difference index / total and updates the active difference and copy buttons as you scroll or jump;
   - Previous / Next difference navigation wraps around at the first and last differences;
-  - the arrow buttons between the panes copy the current difference block to the other side (`Alt+←` / `Alt+→`), with confirmation before writing;
+  - the arrow buttons between the panes copy the current difference block into the other editor (`Alt+←` / `Alt+→`); they never write to disk directly;
   - line numbers stay aligned;
   - inline word-level highlights;
-  - both panes support text selection and copying: drag to select, double-click a word, triple-click a line, Shift+click to extend, `Ctrl+A` to select all and `Ctrl+C` to copy; right-click inside a selection for Copy, Select all or Find;
+  - both panes are real text editors: type, delete, paste, cut and undo/redo (`Ctrl+Z` / `Ctrl+Y`) freely; drag to select, double-click a word, triple-click a line, Shift+click to extend and use `Ctrl+A` to select all; the context menu offers Cut, Copy, Paste, Select all, Undo and Redo;
+  - edits recompute the diff and highlights automatically; unsaved sides show `*` in the title and a Save button. Press `Ctrl+S` to save the active side (or the other side when the active one is clean). Saving preserves the original encoding, BOM and newline style; switching files, swapping sides, dropping new files or closing the window prompts to save / discard / cancel;
   - each pane has its own search bar: click the search button in the pane header or press `Ctrl+F`, and matches highlight as you type with the current match selected; `Enter` / `Shift+Enter` or `F3` / `Shift+F3` wrap through matches;
   - ignore whitespace and ignore case;
   - F7 / Shift+F7 cycle through differences;
@@ -157,15 +158,17 @@ File comparison window:
 
 | Shortcut | Action |
 | --- | --- |
-| `F5` | Compare again |
+| `F5` | Compare again (keeps unsaved edits; reloads from disk when clean) |
+| `Ctrl+S` | Save the modified active side (or the other modified side when the active one is clean) |
 | `Ctrl+F` | Open the search bar on the active side (`Enter` / `Shift+Enter` navigate matches) |
 | `F3` / `Shift+F3` | Next / previous search match (wraps around) |
 | `F7` | Next difference (wraps to the first at the end) |
 | `Shift+F7` | Previous difference (wraps to the last at the start) |
 | `Alt+↓` / `Alt+↑` | Next / previous difference (wraps around) |
-| `Alt+←` / `Alt+→` | Copy the current difference block to the left / right |
+| `Alt+←` / `Alt+→` | Copy the current difference block into the left / right editor |
 | `Ctrl+A` | Select all text on the active side |
-| `Ctrl+C` | Copy the selected text on the active side |
+| `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / copy / paste |
+| `Ctrl+Z` / `Ctrl+Y` | Undo / redo |
 | Double-click / triple-click | Select the current word / current line |
 | `Ctrl+1` / `Ctrl+2` | Choose the left / right file |
 | `Ctrl+Shift+S` | Swap sides |
@@ -245,7 +248,7 @@ side-compare/
 
 - Folder scanning and comparison run locally, with no account, telemetry or upload logic. The app contacts the GitHub API only when you explicitly choose Help → Check for updates.
 - Settings, recent folder history and custom rules are stored locally in `%APPDATA%\SideCompare\settings.json` and are never uploaded.
-- Folder scanning and comparison are read-only by default. Files are written to the other side only after you click a copy arrow in the file comparison window and confirm.
+- Folder scanning and comparison are read-only by default. Edits in the file comparison window are written to disk only when you click Save or press `Ctrl+S`; copying a difference block only changes the editor text.
 - Every screenshot in this repository uses the demo data under `samples/` or synthetic demo data, with the synthetic path `D:\SideCompareDemo`. They contain no real project names, user names or other personal information.
 - Before sharing screenshots, check the path boxes, the recent-folder dropdowns and the filtered-items window, since those locations can reveal local paths.
 

@@ -36,6 +36,10 @@ internal static class Program
         Run("copy patch left to right", CopyPatchLeftToRight);
         Run("copy patch right to left", CopyPatchRightToLeft);
         Run("file saver keeps format", FileSaverKeepsFormat);
+        Run("text file lines", TextFileLinesRoundTrip);
+        Run("file saver saves editor text", FileSaverSavesEditorText);
+        Run("diff layout decorations", DiffLayoutDecorations);
+        Run("edited text recompare", EditedTextRecompare);
         Run("directory basic compare", DirectoryBasic);
         Run("directory content rules", DirectoryContentRules);
         Run("directory type mismatch", DirectoryTypeMismatch);
@@ -624,6 +628,119 @@ internal static class Program
         {
             File.Delete(path);
         }
+    }
+
+    private static void TextFileLinesRoundTrip()
+    {
+        Check(TextFileLines.Split(null).Length == 0, "null text has no lines");
+        Check(TextFileLines.Split(string.Empty).Length == 0, "empty text has no lines");
+        Check(TextFileLines.Split("\n").SequenceEqual([""]), "lone newline is one empty line");
+        Check(TextFileLines.Split("a\r\nb\rc\n").SequenceEqual(["a", "b", "c"]),
+            "mixed newlines split into lines");
+        Check(!TextFileLines.EndsWithNewline(string.Empty), "empty text has no trailing newline");
+        Check(TextFileLines.EndsWithNewline("a\r"), "trailing CR counts as newline");
+        Check(TextFileLines.Join(["a", "b"], "\r\n", endsWithNewline: true) == "a\r\nb\r\n",
+            "lines join with trailing CRLF");
+        Check(TextFileLines.Join(Array.Empty<string>(), "\n", endsWithNewline: true) == string.Empty,
+            "empty line list joins to empty text");
+        Check(TextFileLines.NormalizeNewlines("a\r\nb\rc\n", "\n") == "a\nb\nc\n",
+            "newlines normalize to LF");
+        Check(TextFileLines.NormalizeEditorText("a\nb\r\n") == "a\r\nb\r\n",
+            "editor text normalizes to CRLF");
+        Check(TextFileLines.NormalizedEquals("a\r\nb\r\n", "a\nb\n"),
+            "normalized equality ignores newline style");
+        Check(!TextFileLines.NormalizedEquals("a\nb", "a\nb\n"),
+            "normalized equality detects trailing newline");
+        Check(TextFileLines.NormalizedEquals(null, string.Empty),
+            "null and empty text are equal");
+    }
+
+    private static void FileSaverSavesEditorText()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "sidecompare-savetext-" + Guid.NewGuid().ToString("N") + ".txt");
+        try
+        {
+            File.WriteAllText(path, "a\nb\n", new UTF8Encoding(false));
+            var loaded = FileLoader.Load(path);
+            Check(loaded.NewlineName == "LF", "lf detected before save");
+            Check(loaded.Preamble.Length == 0, "utf-8 without bom detected");
+
+            FileSaver.SaveText(loaded, "first\r\nsecond\n");
+            byte[] bytes = File.ReadAllBytes(path);
+            Check(bytes.Length >= 3 && !(bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF),
+                "save text does not add a bom");
+            Check(bytes.SequenceEqual(Encoding.UTF8.GetBytes("first\nsecond\n")),
+                "save text restores the original newline style");
+
+            var reloaded = FileLoader.Load(path);
+            Check(reloaded.Lines.SequenceEqual(["first", "second"]), "edited lines are saved");
+            Check(reloaded.EndsWithNewline, "trailing newline from editor text is saved");
+            Check(reloaded.NewlineName == "LF", "newline style is preserved");
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    private static void DiffLayoutDecorations()
+    {
+        var insertion = Build(["a", "d"], ["a", "b", "c", "d"]);
+        var leftInsertion = DiffLayoutBuilder.Build(insertion, left: true, lineCount: 2);
+        var rightInsertion = DiffLayoutBuilder.Build(insertion, left: false, lineCount: 4);
+        Check(leftInsertion.Decorations.Length == 2, "left decoration count matches lines");
+        Check(leftInsertion.Decorations[0]?.Kind == RowKind.Equal
+                && leftInsertion.Decorations[1]?.Kind == RowKind.Equal,
+            "left equal lines remain undecorated as changed");
+        Check(!leftInsertion.HunkRanges[0].HasLine, "left side has no lines for pure insertion");
+        Check(leftInsertion.HunkRanges[0].Start == 1 && leftInsertion.HunkRanges[0].End == 1,
+            "empty-side hunk anchors at the insertion boundary");
+        Check(rightInsertion.Decorations[1]?.Kind == RowKind.RightOnly
+                && rightInsertion.Decorations[2]?.Kind == RowKind.RightOnly,
+            "inserted right lines are marked right-only");
+        Check(rightInsertion.HunkRanges[0].HasLine
+                && rightInsertion.HunkRanges[0].Start == 1
+                && rightInsertion.HunkRanges[0].End == 3,
+            "right hunk covers inserted lines");
+        Check(rightInsertion.HunkForLine[1] == 0 && rightInsertion.HunkForLine[2] == 0
+                && rightInsertion.HunkForLine[0] == -1,
+            "hunk mapping covers only changed lines");
+
+        var change = Build(["a", "one", "z"], ["a", "two", "z"]);
+        var leftChange = DiffLayoutBuilder.Build(change, left: true, lineCount: 3);
+        Check(leftChange.Decorations[1]?.Kind == RowKind.Changed, "changed line is decorated");
+        Check(leftChange.Decorations[1]?.ChangedSpans is { Count: > 0 },
+            "changed line has word-level spans");
+        Check(leftChange.HunkRanges[0].Start == 1 && leftChange.HunkRanges[0].End == 2,
+            "changed line range is mapped");
+        Check(leftChange.HunkForLine[1] == 0 && leftChange.HunkForLine[0] == -1,
+            "changed line maps to its hunk");
+
+        var emptyLeft = Build([], ["x"]);
+        var emptyLayout = DiffLayoutBuilder.Build(emptyLeft, left: true, lineCount: 0);
+        Check(emptyLayout.Decorations.Length == 0, "empty side has no decorations");
+        Check(!emptyLayout.HunkRanges[0].HasLine && emptyLayout.HunkRanges[0].Start == 0,
+            "empty-side layout still records the hunk");
+    }
+
+    private static void EditedTextRecompare()
+    {
+        string[] left = ["alpha", "beta", "gamma"];
+        string[] right = ["alpha", "BETA", "gamma"];
+        var before = Build(left, right);
+        Check(before.HunkCount == 1, "edited source starts with one hunk");
+
+        string[] edited = ["alpha", "BETA", "gamma"];
+        var fixedDiff = Build(edited, right);
+        Check(fixedDiff.HunkCount == 0, "matching edit clears the hunk");
+
+        string[] appended = ["alpha", "BETA", "gamma", "delta"];
+        var appendedDiff = Build(appended, right);
+        var layout = DiffLayoutBuilder.Build(appendedDiff, left: true, lineCount: appended.Length);
+        Check(appendedDiff.HunkCount == 1, "new edit produces a fresh hunk");
+        Check(layout.Decorations[3]?.Kind == RowKind.LeftOnly, "appended line is left-only");
+        Check(layout.HunkRanges[0].Start == 3 && layout.HunkRanges[0].End == 4,
+            "appended hunk maps to the new line");
     }
 
     private static void DirectoryBasic()

@@ -7,23 +7,18 @@ public static class FileSaver
 {
     public static void Save(FileContent target, IReadOnlyList<string> lines)
     {
-        var text = new StringBuilder();
-        for (int i = 0; i < lines.Count; i++)
-        {
-            if (i > 0)
-            {
-                text.Append(target.NewlineSequence);
-            }
+        string text = TextFileLines.Join(lines, target.NewlineSequence, target.EndsWithNewline && lines.Count > 0);
+        SaveBytes(target, target.Encoding.GetBytes(text));
+    }
 
-            text.Append(lines[i]);
-        }
+    public static void SaveText(FileContent target, string text)
+    {
+        string normalized = TextFileLines.NormalizeNewlines(text, target.NewlineSequence);
+        SaveBytes(target, target.Encoding.GetBytes(normalized));
+    }
 
-        if (target.EndsWithNewline && lines.Count > 0)
-        {
-            text.Append(target.NewlineSequence);
-        }
-
-        byte[] body = target.Encoding.GetBytes(text.ToString());
+    private static void SaveBytes(FileContent target, byte[] body)
+    {
         string temp = target.Path + ".sidecompare-" + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
