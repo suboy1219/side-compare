@@ -29,6 +29,7 @@ public sealed class DiffEditor : Grid
     private readonly TextBox _input = new();
     private readonly OverlayLayer _overlay;
     private readonly GutterLayer _gutter;
+    private ScrollViewer? _scrollViewer;
     private readonly List<int> _lineStarts = new();
     private readonly List<int> _lineLengths = new();
     private DiffLineDecoration?[] _decorations = Array.Empty<DiffLineDecoration?>();
@@ -42,6 +43,10 @@ public sealed class DiffEditor : Grid
     private double _viewportHeight;
     private double _lineHeight = 15.5;
     private bool _lineHeightMeasured;
+    private bool _lineHeightFallbackDone;
+    private readonly Dictionary<(int Line, int Start, int End), (double Left, double Right)> _spanRectCache = new();
+    private double _spanCacheHorizontalOffset;
+    private const int MaxSpanRectCacheEntries = 32768;
 
     public DiffEditor()
     {
@@ -425,7 +430,7 @@ public sealed class DiffEditor : Grid
 
     private void UpdateViewportFromScrollViewer()
     {
-        ScrollViewer? scroll = FindVisualChild<ScrollViewer>(_input);
+        ScrollViewer? scroll = GetScrollViewer();
         if (scroll == null)
         {
             return;
@@ -439,32 +444,41 @@ public sealed class DiffEditor : Grid
 
     private void CaptureLineHeight()
     {
-        if (!TryGetLineRectRaw(0, out Rect rect) || rect.Height <= 4 || rect.Height >= 80)
+        if (_lineHeightMeasured)
         {
-            if (!_lineHeightMeasured)
-            {
-                FontFamily family = TryFindResource("MonoFont") as FontFamily
-                    ?? new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI");
-                var formatted = new FormattedText(
-                    "Mg中",
-                    CultureInfo.CurrentUICulture,
-                    FlowDirection.LeftToRight,
-                    new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
-                    _input.FontSize,
-                    Brushes.Black,
-                    VisualTreeHelper.GetDpi(this).PixelsPerDip);
-                _lineHeight = Math.Max(12, formatted.Height);
-            }
-
             return;
         }
 
-        _lineHeight = rect.Height;
-        _lineHeightMeasured = true;
+        if (TryGetLineRectRaw(0, out Rect rect) && rect.Height > 4 && rect.Height < 80)
+        {
+            _lineHeight = rect.Height;
+            _lineHeightMeasured = true;
+            return;
+        }
+
+        if (_lineHeightFallbackDone)
+        {
+            return;
+        }
+
+        _lineHeightFallbackDone = true;
+        FontFamily family = TryFindResource("MonoFont") as FontFamily
+            ?? new FontFamily("Cascadia Mono, Consolas, Microsoft YaHei UI");
+        var formatted = new FormattedText(
+            "Mg中",
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface(family, FontStyles.Normal, FontWeights.Normal, FontStretches.Normal),
+            _input.FontSize,
+            Brushes.Black,
+            VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        _lineHeight = Math.Max(12, formatted.Height);
     }
 
     private void UpdateLineIndex()
     {
+        _spanRectCache.Clear();
+        _spanCacheHorizontalOffset = _horizontalOffset;
         _lineStarts.Clear();
         _lineLengths.Clear();
         string text = _input.Text;
@@ -547,12 +561,25 @@ public sealed class DiffEditor : Grid
 
     private bool TryGetLineRect(int lineIndex, out Rect rect)
     {
+        if (lineIndex < 0 || lineIndex >= _lineStarts.Count)
+        {
+            rect = Rect.Empty;
+            return false;
+        }
+
+        if (_lineHeightMeasured)
+        {
+            double top = _input.Padding.Top + lineIndex * _lineHeight - _verticalOffset;
+            rect = new Rect(_input.Padding.Left, top, Math.Max(0, ActualWidth), _lineHeight);
+            return true;
+        }
+
         if (!TryGetLineRectRaw(lineIndex, out rect))
         {
             return false;
         }
 
-        if (!_lineHeightMeasured && rect.Height > 4 && rect.Height < 80)
+        if (rect.Height > 4 && rect.Height < 80)
         {
             _lineHeight = rect.Height;
             _lineHeightMeasured = true;
@@ -598,6 +625,20 @@ public sealed class DiffEditor : Grid
             return false;
         }
 
+        if (Math.Abs(_spanCacheHorizontalOffset - _horizontalOffset) > 0.01)
+        {
+            _spanRectCache.Clear();
+            _spanCacheHorizontalOffset = _horizontalOffset;
+        }
+
+        var key = (lineIndex, span.Start, span.End);
+        if (_spanRectCache.TryGetValue(key, out (double Left, double Right) cached))
+        {
+            left = cached.Left;
+            right = cached.Right;
+            return right > left;
+        }
+
         string text = _input.Text;
         int lineStart = _lineStarts[lineIndex];
         int lineLength = _lineLengths[lineIndex];
@@ -629,14 +670,25 @@ public sealed class DiffEditor : Grid
 
         left = Math.Max(0, x1);
         right = x2;
-        return right > left;
+        if (right <= left)
+        {
+            return false;
+        }
+
+        if (_spanRectCache.Count >= MaxSpanRectCacheEntries)
+        {
+            _spanRectCache.Clear();
+        }
+
+        _spanRectCache[key] = (left, right);
+        return true;
     }
 
     private void ScrollToVerticalOffset(double offset)
     {
         double scrollable = Math.Max(0, ScrollExtentHeight - EffectiveViewportHeight);
         double clamped = Math.Clamp(offset, 0, scrollable);
-        ScrollViewer? scroll = FindVisualChild<ScrollViewer>(_input);
+        ScrollViewer? scroll = GetScrollViewer();
         if (scroll != null)
         {
             scroll.ScrollToVerticalOffset(clamped);
@@ -649,7 +701,7 @@ public sealed class DiffEditor : Grid
 
     private void ScrollToHorizontalOffset(double offset)
     {
-        ScrollViewer? scroll = FindVisualChild<ScrollViewer>(_input);
+        ScrollViewer? scroll = GetScrollViewer();
         scroll?.ScrollToHorizontalOffset(offset);
     }
 
@@ -662,7 +714,7 @@ public sealed class DiffEditor : Grid
             return;
         }
 
-        ScrollViewer? scroll = FindVisualChild<ScrollViewer>(_input);
+        ScrollViewer? scroll = GetScrollViewer();
         if (scroll == null)
         {
             return;
@@ -738,6 +790,8 @@ public sealed class DiffEditor : Grid
 
         return null;
     }
+
+    private ScrollViewer? GetScrollViewer() => _scrollViewer ??= FindVisualChild<ScrollViewer>(_input);
 
     private sealed class OverlayLayer : FrameworkElement
     {
@@ -830,6 +884,12 @@ public sealed class DiffEditor : Grid
     private sealed class GutterLayer : FrameworkElement
     {
         private readonly DiffEditor _owner;
+        private readonly Dictionary<int, FormattedText> _lineLabels = new();
+        private Brush? _labelBrush;
+        private FontFamily? _labelFontFamily;
+        private double _labelPixelsPerDip;
+        private Typeface? _labelTypeface;
+        private const int MaxCachedLineLabels = 8192;
 
         public GutterLayer(DiffEditor owner)
         {
@@ -850,12 +910,25 @@ public sealed class DiffEditor : Grid
             drawingContext.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, viewportHeight)));
             try
             {
-                var typeface = new Typeface(
-                    _owner.EditorFontFamily,
-                    FontStyles.Normal,
-                    FontWeights.Normal,
-                    FontStretches.Normal);
                 double pixelsPerDip = VisualTreeHelper.GetDpi(this).PixelsPerDip;
+                Brush labelBrush = _owner.LineNumberBrush ?? Brushes.Gray;
+                FontFamily fontFamily = _owner.EditorFontFamily;
+                if (_labelTypeface == null
+                    || !ReferenceEquals(_labelBrush, labelBrush)
+                    || !Equals(_labelFontFamily, fontFamily)
+                    || Math.Abs(_labelPixelsPerDip - pixelsPerDip) > 0.001)
+                {
+                    _lineLabels.Clear();
+                    _labelBrush = labelBrush;
+                    _labelFontFamily = fontFamily;
+                    _labelPixelsPerDip = pixelsPerDip;
+                    _labelTypeface = new Typeface(
+                        fontFamily,
+                        FontStyles.Normal,
+                        FontWeights.Normal,
+                        FontStretches.Normal);
+                }
+
                 var (first, last) = _owner.GetVisibleLineRange();
                 for (int line = first; line <= last; line++)
                 {
@@ -879,14 +952,24 @@ public sealed class DiffEditor : Grid
                         }
                     }
 
-                    var label = new FormattedText(
-                        (line + 1).ToString(CultureInfo.InvariantCulture),
-                        CultureInfo.CurrentUICulture,
-                        FlowDirection.LeftToRight,
-                        typeface,
-                        11.5,
-                        _owner.LineNumberBrush ?? Brushes.Gray,
-                        pixelsPerDip);
+                    if (!_lineLabels.TryGetValue(line, out FormattedText? label))
+                    {
+                        if (_lineLabels.Count >= MaxCachedLineLabels)
+                        {
+                            _lineLabels.Clear();
+                        }
+
+                        label = new FormattedText(
+                            (line + 1).ToString(CultureInfo.InvariantCulture),
+                            CultureInfo.CurrentUICulture,
+                            FlowDirection.LeftToRight,
+                            _labelTypeface,
+                            11.5,
+                            labelBrush,
+                            pixelsPerDip);
+                        _lineLabels[line] = label;
+                    }
+
                     double x = Math.Max(2, ActualWidth - 11 - label.Width);
                     double y = rect.Top + (rect.Height - label.Height) / 2;
                     drawingContext.DrawText(label, new Point(x, y));
