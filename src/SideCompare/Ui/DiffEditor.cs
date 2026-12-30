@@ -205,7 +205,22 @@ public sealed class DiffEditor : Grid
 
     public bool IsInputFocused => _input.IsKeyboardFocused;
 
-    public void SelectAll() => _input.SelectAll();
+    public void SelectAll()
+    {
+        ScrollViewer? scroll = GetScrollViewer();
+        double verticalOffset = scroll?.VerticalOffset ?? _verticalOffset;
+        double horizontalOffset = scroll?.HorizontalOffset ?? _horizontalOffset;
+        _input.SelectAll();
+        if (scroll == null)
+        {
+            _verticalOffset = verticalOffset;
+            _horizontalOffset = horizontalOffset;
+            return;
+        }
+
+        scroll.ScrollToVerticalOffset(verticalOffset);
+        scroll.ScrollToHorizontalOffset(horizontalOffset);
+    }
 
     public void CopySelection()
     {
@@ -337,7 +352,7 @@ public sealed class DiffEditor : Grid
     {
         if (e.Key == Key.A && Keyboard.Modifiers == ModifierKeys.Control)
         {
-            _input.SelectAll();
+            SelectAll();
             e.Handled = true;
         }
     }
@@ -348,7 +363,9 @@ public sealed class DiffEditor : Grid
         AddCommand(menu, "剪切", "Ctrl+X", ApplicationCommands.Cut);
         AddCommand(menu, "复制", "Ctrl+C", ApplicationCommands.Copy);
         AddCommand(menu, "粘贴", "Ctrl+V", ApplicationCommands.Paste);
-        AddCommand(menu, "全选", "Ctrl+A", ApplicationCommands.SelectAll);
+        var selectAll = new MenuItem { Header = "全选", InputGestureText = "Ctrl+A" };
+        selectAll.Click += (_, _) => SelectAll();
+        menu.Items.Add(selectAll);
         menu.Items.Add(new Separator());
         AddCommand(menu, "撤销", "Ctrl+Z", ApplicationCommands.Undo);
         AddCommand(menu, "重做", "Ctrl+Y", ApplicationCommands.Redo);
